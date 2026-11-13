@@ -216,4 +216,4 @@ alembic/*
 .vscode
 *.pem
 
-cron/yunzhijia.py
+cron/yunzhijia*.py
