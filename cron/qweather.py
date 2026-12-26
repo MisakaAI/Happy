@@ -26,7 +26,12 @@ from datetime import datetime
 import psycopg
 from dotenv import load_dotenv
 
-from tools.qweather import fetch_air_quality, fetch_weather_now, qweather_jwt
+from tools.qweather import (
+    fetch_air_quality,
+    fetch_weather_now,
+    qweather_jwt,
+    wind_dir_text,
+)
 
 load_dotenv()
 
@@ -37,7 +42,7 @@ DSN = os.getenv("DATABASE_URL", "").replace("+psycopg", "")
 def to_int(v):
     if v in (None, ""):
         return None
-    return int(v)
+    return int(round(float(v)))
 
 
 # 安全转换为浮点数，空值返回 None。
@@ -96,30 +101,55 @@ def init_schema(conn) -> None:
 
 # 将实时天气数据写入 weather 表，并按 obs_time 去重
 def insert_weather(conn, data: dict) -> int:
-    now = data.get("now")
-    if not isinstance(now, dict):
+    if not isinstance(data.get("condition"), dict):
         raise ValueError(
-            f"Missing 'now' object: {json.dumps(data, ensure_ascii=False)}"
+            f"Missing 'condition' object: {json.dumps(data, ensure_ascii=False)}"
         )
 
-    obs_time = datetime.fromisoformat(now["obsTime"])
+    obs_time = datetime.fromisoformat(data["validTime"])
+
+    condition = data.get("condition") or {}
+    wind = data.get("wind") or {}
+    direction = wind.get("direction") or {}
+    speed = wind.get("speed") or {}
+    precipitation = data.get("precipitation") or {}
+    amount = precipitation.get("amount") or {}
+
+    # 风速统一转换为 km/h
+    speed_value = speed.get("value")
+    if speed_value is not None and (speed.get("unit") or "m/s") == "m/s":
+        speed_value = speed_value * 3.6
+
+    # 能见度统一转换为 km
+    visibility = (data.get("visibility") or {}).get("value")
+    if (
+        visibility is not None
+        and ((data.get("visibility") or {}).get("unit") or "m") == "m"
+    ):
+        visibility = visibility / 1000
+
+    # 相对湿度与云量原始值为 0-1
+    humidity = data.get("humidity")
+    cloud = data.get("cloudCover")
+
+    wind_scale = wind.get("scale")
 
     row = (
         obs_time,
-        to_int(now.get("temp")),  # 温度
-        to_int(now.get("feelsLike")),  # 体感温度
-        now.get("icon") or None,  # 天气图标代码
-        now.get("text") or None,  # 天气描述
-        to_int(now.get("wind360")),  # 风向角度
-        now.get("windDir") or None,  # 风向文字
-        now.get("windScale") or None,  # 风力等级
-        to_int(now.get("windSpeed")),  # 风速 km/h
-        to_int(now.get("humidity")),  # 湿度 %
-        to_float(now.get("precip")),  # 降水量 mm
-        to_int(now.get("pressure")),  # 气压 hPa
-        to_int(now.get("vis")),  # 能见度 km
-        to_int(now.get("cloud")),  # 云量 %
-        to_int(now.get("dew")),  # 露点温度
+        to_int((data.get("temperature") or {}).get("value")),  # 温度
+        to_int((data.get("feelsLike") or {}).get("value")),  # 体感温度
+        condition.get("code") or None,  # 天气现象代码（对应图标代码）
+        condition.get("text") or None,  # 天气描述
+        to_int(direction.get("degree")),  # 风向角度
+        wind_dir_text(direction.get("compass")) or None,  # 风向
+        str(wind_scale) if wind_scale is not None else None,  # 风力等级
+        to_int(speed_value),  # 风速 km/h
+        to_int(humidity * 100) if humidity is not None else None,  # 湿度 %
+        to_float(amount.get("value")),  # 降水量 mm
+        to_int((data.get("pressure") or {}).get("value")),  # 气压 hPa
+        to_int(visibility),  # 能见度 km
+        to_int(cloud * 100) if cloud is not None else None,  # 云量 %
+        to_int((data.get("dewPoint") or {}).get("value")),  # 露点温度
     )
 
     with conn.cursor() as cur:

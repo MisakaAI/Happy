@@ -217,3 +217,4 @@ alembic/*
 *.pem
 
 cron/yunzhijia*.py
+cron/.oa_phone_state

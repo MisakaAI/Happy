@@ -93,7 +93,7 @@ def main():
 
     text += f"Current weather data: {weather}\n"
     text += f"Current air quality Data: {air_quality}\n"
-    text += f"Weather forecast for the next 24 hours: {hourly['hourly']}\n"
+    text += f"Weather forecast for the next 24 hours: {hourly.get('hours', [])}\n"
 
     start = time.time()
     content = chat(text, api=model)
