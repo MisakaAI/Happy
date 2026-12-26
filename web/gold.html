@@ -100,11 +100,8 @@
                             <div class="hero-kicker">
                                 <span style="font-weight:700;color:var(--text-1)">{{ selected.code }}</span>
                                 <span>{{ metalName(selected.code) }}</span>
-                                <span v-if="selected.has_holding" class="badge" :class="deltaClass(selected.pnl)">
-                                    {{ selected.benchmark_label }} {{ fmtDelta(selected.pnl, 2) }} 元 ({{ fmtPct(selected.pnl_pct) }})
-                                </span>
-                                <span v-else class="badge" :class="deltaClass(selected.benchmark_change)">
-                                    较上交易日收盘 {{ fmtDelta(selected.benchmark_change, 2) }} ({{ fmtPct(selected.benchmark_change_pct) }})
+                                <span class="badge" :class="deltaClass(selected.prev_change)">
+                                    较上交易日收盘 {{ fmtDelta(selected.prev_change, 2) }} ({{ fmtPct(selected.prev_change_pct) }})
                                 </span>
                             </div>
                             <div class="hero-figure-row">
@@ -374,7 +371,7 @@
                     { key: "90", label: "近 90 天" },
                     { key: "0", label: "全部" },
                 ];
-                const activePreset = ref("3");
+                const activePreset = ref("30");
                 const showAdvanced = ref(false);
                 const customStart = ref(HW.offsetISO(29));
                 const customEnd = ref(HW.todayISO());
@@ -409,9 +406,15 @@
                     overviewRows.value.find(r => r.code === selectedCode.value) || overviewRows.value[0]
                 );
 
-                // 若配置了本地黄金持仓则按持仓盈亏判断涨跌，否则按上一交易日收盘判断
+                // 有持仓时按持仓盈亏（对比持仓成本）判断涨跌，无持仓时按较上交易日收盘判断
                 const kurumi = computed(() =>
-                    HW.kurumiInfo(selected.value ? selected.value.benchmark_change : 0)
+                    HW.kurumiInfo(
+                        selected.value
+                            ? selected.value.has_holding
+                                ? selected.value.pnl
+                                : selected.value.prev_change
+                            : 0
+                    )
                 );
 
                 const goldSilverRatio = computed(() => {
@@ -474,10 +477,10 @@
                         if (!items.length && allowFallback && !didInitialFallback && selected.value?.ts) {
                             didInitialFallback = true;
                             const latestDay = selected.value.ts.slice(0, 10);
-                            customStart.value = HW.offsetDateISO(latestDay, -2);
+                            customStart.value = HW.offsetDateISO(latestDay, -29);
                             customEnd.value = latestDay;
                             activePreset.value = "custom";
-                            notice.value = `近 3 天暂无行情数据（可能为非交易日），已自动展示最近有数据的交易区间（${customStart.value} ~ ${customEnd.value}）。`;
+                            notice.value = `近 30 天暂无行情数据（可能为非交易日），已自动展示最近有数据的交易区间（${customStart.value} ~ ${customEnd.value}）。`;
                             await loadSeries({ preserveZoom: false, allowFallback: false });
                             return;
                         }
@@ -638,7 +641,7 @@
                 async function switchChartMode(mode) {
                     chartMode.value = mode;
                     if (mode === "kline" && activePreset.value === "1") {
-                        activePreset.value = "90";
+                        activePreset.value = "30";
                     }
                     await safeLoadSeries({ preserveZoom: false });
                 }

@@ -163,7 +163,7 @@
                             <section class="bento-card command-bar">
                                 <div class="command-row">
                                     <div class="pill-group">
-                                        <button v-for="p in presets" :key="p.key" class="pill"
+                                        <button v-for="p in visiblePresets" :key="p.key" class="pill"
                                             :class="{ active: activePreset === p.key }" @click="selectPreset(p.key)">
                                             {{ p.label }}
                                         </button>
@@ -172,6 +172,7 @@
                                         <div class="pill-group">
                                             <button class="pill" :class="{ active: chartMode === 'single' }" @click="switchChartMode('single')">单币种</button>
                                             <button class="pill" :class="{ active: chartMode === 'compare' }" @click="switchChartMode('compare')">多币种对比</button>
+                                            <button class="pill" :class="{ active: chartMode === 'kline' }" @click="switchChartMode('kline')">日 K 线</button>
                                         </div>
                                         <button class="btn btn-sm" @click="showAdvanced = !showAdvanced">
                                             {{ showAdvanced ? '收起高级查询' : '日期 / 时刻查询' }}
@@ -222,9 +223,9 @@
                             <section class="bento-card bento-pad">
                                 <div class="card-header">
                                     <div class="card-title">
-                                        {{ chartMode === 'single' ? `${selected.code} · ${selected.name} 四价走势` : `多币种涨跌幅对比 (${compareCodes.join(' / ')})` }}
+                                        {{ chartMode === 'single' ? `${selected.code} · ${selected.name} 四价走势` : chartMode === 'kline' ? `${selected.code} · ${selected.name} 日 K 线 (OHLC)` : `多币种涨跌幅对比 (${compareCodes.join(' / ')})` }}
                                     </div>
-                                    <span class="card-sub">{{ bucketLabel }}</span>
+                                    <span class="card-sub">{{ chartMode === 'kline' ? '按交易日聚合' : bucketLabel }}</span>
                                 </div>
                                 <div id="fxChart" class="chart-canvas"></div>
                             </section>
@@ -255,15 +256,43 @@
                             </section>
 
                             <!-- 历史明细表 -->
-                            <section v-if="chartMode === 'single'" class="bento-card bento-pad">
+                            <section v-if="chartMode !== 'compare'" class="bento-card bento-pad">
                                 <div class="card-header" style="margin-bottom:0;">
-                                    <div class="card-title">历史牌价明细 ({{ tableCountLabel(historyRows.length) }})</div>
+                                    <div class="card-title">
+                                        {{ chartMode === 'kline' ? `每日 OHLC 明细 (${tableCountLabel(dailyRows.length)})` : `历史牌价明细 (${tableCountLabel(historyRows.length)})` }}
+                                    </div>
                                     <button class="btn btn-sm" @click="showTable = !showTable">
                                         {{ showTable ? '收起表格' : '展开表格' }}
                                     </button>
                                 </div>
                                 <div v-if="showTable" class="table-scroll" style="margin-top:14px;">
-                                    <table class="data-table">
+                                    <table class="data-table" v-if="chartMode === 'kline'">
+                                        <thead>
+                                            <tr>
+                                                <th>交易日</th>
+                                                <th>开盘</th>
+                                                <th>最高</th>
+                                                <th>最低</th>
+                                                <th>收盘</th>
+                                                <th>日涨跌</th>
+                                                <th>日涨跌幅</th>
+                                                <th>采样</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="r in reversedDaily" :key="r.trade_date">
+                                                <td>{{ r.trade_date }}</td>
+                                                <td>{{ fmtNum(r.open, 4, true) }}</td>
+                                                <td>{{ fmtNum(r.high, 4, true) }}</td>
+                                                <td>{{ fmtNum(r.low, 4, true) }}</td>
+                                                <td style="font-weight:600">{{ fmtNum(r.close, 4, true) }}</td>
+                                                <td :class="deltaTextClass(r.change)">{{ fmtDelta(r.change, 4) }}</td>
+                                                <td :class="deltaTextClass(r.change_pct)">{{ fmtPct(r.change_pct) }}</td>
+                                                <td>{{ r.ticks }}</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                    <table class="data-table" v-else>
                                         <thead>
                                             <tr>
                                                 <th>时间</th>
@@ -297,7 +326,7 @@
                                     <span class="card-sub">{{ selected.code }}</span>
                                 </div>
                                 <div class="conv-grid">
-                                    <input type="number" min="0" step="100" class="control-input num" v-model.number="convAmount">
+                                    <input type="number" min="0" step="10" class="control-input num" v-model.number="convAmount">
                                     <select class="control-select" v-model="convDir">
                                         <option value="toCny">{{ selected.code }} → CNY</option>
                                         <option value="fromCny">CNY → {{ selected.code }}</option>
@@ -322,7 +351,7 @@
                                 <div class="inline-group" style="margin-bottom:10px;">
                                     <input type="text" class="control-input" style="flex:1;min-width:110px;" placeholder="搜索 USD / 日元" v-model.trim="searchQuery">
                                     <select class="control-select" v-model="sortBy">
-                                        <option value="code">代码</option>
+                                        <option value="code">手动排序</option>
                                         <option value="change_desc">涨幅↓</option>
                                         <option value="change_asc">跌幅↓</option>
                                         <option value="price_desc">牌价↓</option>
@@ -359,6 +388,7 @@
             setup() {
                 const overviewRows = ref([]);
                 const historyRows = ref([]);
+                const dailyRows = ref([]);
                 const compareSeries = ref({});
                 const summary = ref(null);
                 const bucketSeconds = ref(0);
@@ -376,9 +406,9 @@
                     { key: "90", label: "近 90 天" },
                     { key: "0", label: "全部" },
                 ];
-                const activePreset = ref("3");
+                const activePreset = ref("30");
                 const showAdvanced = ref(false);
-                const customStart = ref(HW.offsetISO(6));
+                const customStart = ref(HW.offsetISO(29));
                 const customEnd = ref(HW.todayISO());
                 const snapDate = ref(HW.todayISO());
                 const snapTime = ref("12:00");
@@ -390,7 +420,7 @@
                 const searchQuery = ref("");
                 const sortBy = ref("code");
 
-                const convAmount = ref(100);
+                const convAmount = ref(10);
                 const convDir = ref("toCny");
                 const convRateType = ref("spot_ask");
 
@@ -408,11 +438,28 @@
                     overviewRows.value.find(r => r.code === selectedCode.value) || overviewRows.value[0]
                 );
 
+                // 全部币种手动排序：前四位固定，其余按国际地位/外汇市场权重排列
+                const CURRENCY_PRIORITY = [
+                    "USD", "JPY", "HKD", "EUR",
+                    "GBP", "AUD", "CAD", "CHF", "SGD", "NZD",
+                ];
+                function currencyRank(code) {
+                    const idx = CURRENCY_PRIORITY.indexOf(String(code || "").toUpperCase());
+                    return idx >= 0 ? idx : CURRENCY_PRIORITY.length;
+                }
+
+                const visiblePresets = computed(() =>
+                    chartMode.value === "kline"
+                        ? presets.filter(p => p.key !== "1")
+                        : presets
+                );
+
                 // 涨/平 -> Fukuga_Kurumi.webp；跌 -> Fukuga_Kurumi_losscut.webp（对比上交易日收盘价）
                 const kurumi = computed(() => HW.kurumiInfo(selected.value ? selected.value.change : 0));
 
                 const isMultiDay = computed(() => activePreset.value !== "1");
                 const reversedHistory = computed(() => [...historyRows.value].reverse().slice(0, 200));
+                const reversedDaily = computed(() => [...dailyRows.value].reverse().slice(0, 200));
 
                 const bucketLabel = computed(() => {
                     const b = bucketSeconds.value;
@@ -438,7 +485,12 @@
                     let list = overviewRows.value.filter(r =>
                         !q || r.code.toLowerCase().includes(q) || String(r.name || "").toLowerCase().includes(q)
                     );
-                    if (sortBy.value === "change_desc") {
+                    if (sortBy.value === "code") {
+                        list = [...list].sort((a, b) =>
+                            currencyRank(a.code) - currencyRank(b.code) ||
+                            String(a.code || "").localeCompare(String(b.code || ""))
+                        );
+                    } else if (sortBy.value === "change_desc") {
                         list = [...list].sort((a, b) => (b.change_pct ?? -999) - (a.change_pct ?? -999));
                     } else if (sortBy.value === "change_asc") {
                         list = [...list].sort((a, b) => (a.change_pct ?? 999) - (b.change_pct ?? 999));
@@ -494,10 +546,10 @@
                         if (!items.length && allowFallback && !didInitialFallback && selected.value?.ts) {
                             didInitialFallback = true;
                             const latestDay = selected.value.ts.slice(0, 10);
-                            customStart.value = HW.offsetDateISO(latestDay, -2);
+                            customStart.value = HW.offsetDateISO(latestDay, -29);
                             customEnd.value = latestDay;
                             activePreset.value = "custom";
-                            notice.value = `近 3 天暂无交易数据（可能为非交易日），已自动展示最近有数据的交易区间（${customStart.value} ~ ${customEnd.value}）。`;
+                            notice.value = `近 30 天暂无交易数据（可能为非交易日），已自动展示最近有数据的交易区间（${customStart.value} ~ ${customEnd.value}）。`;
                             await loadHistory({ preserveZoom: false, allowFallback: false });
                             return;
                         }
@@ -507,6 +559,18 @@
                         if (!items.length && !notice.value) {
                             notice.value = "当前区间暂无外汇牌价数据（可能为非交易日），可切换更长时间区间。";
                         } else if (items.length && !allowFallback && activePreset.value !== "custom") {
+                            notice.value = "";
+                        }
+                    } else if (chartMode.value === "kline") {
+                        const data = await HW.fetchJSON(
+                            `/fx/daily?code=${encodeURIComponent(selectedCode.value)}&${qs}`,
+                            signal
+                        );
+                        if (seq !== historySeq) return;
+                        dailyRows.value = data.items || [];
+                        if (!dailyRows.value.length && !notice.value) {
+                            notice.value = "当前区间暂无外汇日 K 线数据（可能为非交易日），可切换更长时间区间。";
+                        } else if (dailyRows.value.length && activePreset.value !== "custom") {
                             notice.value = "";
                         }
                     } else {
@@ -586,6 +650,30 @@
                                 { name: "现钞卖出", type: "line", smooth: true, showSymbol: false, data: rows.map(r => r.cash_ask), lineStyle: { width: 1.8, color: "#fb7185" }, itemStyle: { color: "#fb7185" } },
                             ],
                         }, true);
+                    } else if (chartMode.value === "kline") {
+                        const rows = dailyRows.value;
+                        let zoom = HW.baseDataZoom(rows.length > 25);
+                        if (preserveZoom) zoom = HW.preserveDataZoom(chart, zoom);
+                        const bottomPad = zoom.length ? 60 : 32;
+
+                        chart.setOption({
+                            tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+                            grid: { left: 60, right: 22, top: 24, bottom: bottomPad },
+                            dataZoom: zoom,
+                            xAxis: { type: "category", data: rows.map(r => r.trade_date) },
+                            yAxis: { type: "value", scale: true },
+                            series: [{
+                                name: "日 K 线",
+                                type: "candlestick",
+                                data: rows.map(r => [r.open, r.close, r.low, r.high]),
+                                itemStyle: {
+                                    color: "#ff5b62",
+                                    color0: "#22c55e",
+                                    borderColor: "#ff5b62",
+                                    borderColor0: "#22c55e",
+                                },
+                            }],
+                        }, true);
                     } else {
                         const palette = ["#2dd4bf", "#fbbf24", "#60a5fa", "#fb7185"];
                         const allTs = Array.from(
@@ -652,6 +740,9 @@
 
                 async function switchChartMode(mode) {
                     chartMode.value = mode;
+                    if (mode === "kline" && activePreset.value === "1") {
+                        activePreset.value = "30";
+                    }
                     await safeLoadHistory({ preserveZoom: false });
                 }
 
@@ -687,7 +778,7 @@
 
                 watch(selectedCode, () => {
                     snapshot.value = null;
-                    if (chartMode.value === "single") safeLoadHistory({ preserveZoom: false });
+                    if (chartMode.value !== "compare") safeLoadHistory({ preserveZoom: false });
                 });
 
                 const handleResize = () => chart && chart.resize();
@@ -708,9 +799,9 @@
                 });
 
                 return {
-                    overviewRows, historyRows, summary, selectedCode, selected, error, notice, loading, rangeInfo,
-                    presets, activePreset, showAdvanced, customStart, customEnd, snapDate, snapTime, snapshot,
-                    chartMode, compareCodes, showTable, searchQuery, sortBy, reversedHistory, filteredRows,
+                    overviewRows, historyRows, dailyRows, summary, selectedCode, selected, error, notice, loading, rangeInfo,
+                    presets, visiblePresets, activePreset, showAdvanced, customStart, customEnd, snapDate, snapTime, snapshot,
+                    chartMode, compareCodes, showTable, searchQuery, sortBy, reversedHistory, reversedDaily, filteredRows,
                     convAmount, convDir, convRateType, convertedText, bucketLabel, kurumi,
                     rowSpread, refreshAll, selectPreset, applyCustomRange, switchChartMode, toggleCompare, querySnapshot,
                     fmtNum: HW.fmtNum, fmtDelta: HW.fmtDelta, fmtPct: HW.fmtPct,

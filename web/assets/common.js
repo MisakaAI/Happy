@@ -121,21 +121,9 @@
         });
     }
 
-    function baseDataZoom(enable) {
-        if (!enable) return [];
-        return [
-            { type: "inside", throttle: 50 },
-            {
-                type: "slider",
-                height: 16,
-                bottom: 26,
-                borderColor: "rgba(255,255,255,0.1)",
-                backgroundColor: "rgba(255,255,255,0.03)",
-                fillerColor: "rgba(255,255,255,0.14)",
-                handleStyle: { color: "#fff", borderColor: "rgba(255,255,255,0.35)" },
-                textStyle: { color: "rgba(148,163,184,0.7)", fontSize: 10 },
-            },
-        ];
+    function baseDataZoom() {
+        // 所有图表统一禁用缩放，不显示底部滑块
+        return [];
     }
 
     function offsetDateISO(baseIsoDate, daysOffset) {

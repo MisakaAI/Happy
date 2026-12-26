@@ -200,6 +200,64 @@ class WebAppAPITests(unittest.TestCase):
         self.assertEqual(res_fx.status_code, 200)
         self.assertIn("WHERE code = %s AND ts >= %s AND ts < %s", calls_fx[0][0])
 
+    def test_daily_endpoints_build_ohlc(self):
+        calls_fx, _, ctx_fx = self._mock_pool([
+            (
+                ["trade_date", "open", "high", "low", "close", "avg", "ticks"],
+                [
+                    (datetime(2026, 8, 1).date(), 7.1, 7.2, 7.0, 7.15, 7.12, 10),
+                    (datetime(2026, 8, 2).date(), 7.15, 7.3, 7.1, 7.25, 7.2, 10),
+                ],
+            )
+        ])
+        with ctx_fx:
+            res_fx = self.client.get("/fx/daily?code=USD&days=30")
+        self.assertEqual(res_fx.status_code, 200)
+        self.assertIn("(ts AT TIME ZONE %s)::date AS trade_date", calls_fx[0][0])
+        fx_items = res_fx.json()["items"]
+        self.assertEqual(len(fx_items), 2)
+        self.assertIsNone(fx_items[0]["change"])
+        self.assertAlmostEqual(fx_items[1]["change"], 0.1, places=4)
+
+        calls_fund, _, ctx_fund = self._mock_pool([
+            (
+                ["code", "name", "manager", "nav_date", "net_value"],
+                [
+                    ("017641", "广发基金", None, datetime(2026, 8, 1).date(), 1.0),
+                    ("017641", "广发基金", None, datetime(2026, 8, 2).date(), 1.1),
+                ],
+            ),
+            (
+                ["net_value"],
+                [(0.95,)],
+            ),
+        ])
+        with ctx_fund:
+            res_fund = self.client.get("/fund/daily?code=017641&days=30")
+        self.assertEqual(res_fund.status_code, 200)
+        self.assertIn("ORDER BY n.nav_date", calls_fund[0][0])
+        self.assertIn("n.nav_date < %s ORDER BY n.nav_date DESC LIMIT 1", calls_fund[1][0])
+        fund_items = res_fund.json()["items"]
+        self.assertEqual(fund_items[0]["open"], 0.95)
+        self.assertEqual(fund_items[0]["close"], 1.0)
+        self.assertAlmostEqual(fund_items[0]["change"], 0.05, places=4)
+        self.assertEqual(fund_items[1]["trade_date"], "2026-08-02")
+        self.assertEqual(fund_items[1]["open"], 1.0)
+        self.assertEqual(fund_items[1]["close"], 1.1)
+        self.assertEqual(fund_items[1]["high"], 1.1)
+        self.assertEqual(fund_items[1]["low"], 1.0)
+        self.assertAlmostEqual(fund_items[1]["change"], 0.1, places=4)
+
+        calls_all, _, ctx_all = self._mock_pool([
+            (["code", "name", "manager", "nav_date", "net_value"], []),
+        ])
+        with ctx_all:
+            res_all = self.client.get("/fund/daily?code=017641&days=0")
+        self.assertEqual(res_all.status_code, 200)
+        self.assertEqual(len(calls_all), 1)
+        self.assertEqual(res_all.json()["items"], [])
+        self.assertIsNone(res_all.json()["name"])
+
     def test_assets_whitelist_and_not_found(self):
         ok = self.client.get("/assets/common.js")
         self.assertEqual(ok.status_code, 200)

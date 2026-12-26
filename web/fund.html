@@ -134,7 +134,10 @@
                             </div>
                             <div class="kurumi-caption">
                                 <span class="kurumi-quote">「{{ kurumi.quote }}」</span>
-                                <span class="kurumi-delta-note num" :class="deltaTextClass(selected.day_change)">
+                                <span v-if="selected.has_holding" class="kurumi-delta-note num" :class="deltaTextClass(selected.pnl)">
+                                    {{ fmtDelta(selected.pnl, 2) }} 元
+                                </span>
+                                <span v-else class="kurumi-delta-note num" :class="deltaTextClass(selected.day_change)">
                                     {{ fmtPct(selected.day_change_pct) }}
                                 </span>
                             </div>
@@ -157,6 +160,7 @@
                                         <div class="pill-group">
                                             <button class="pill" :class="{ active: chartMode === 'single' }" @click="switchChartMode('single')">单基金净值</button>
                                             <button class="pill" :class="{ active: chartMode === 'compare' }" @click="switchChartMode('compare')">多基金对比</button>
+                                            <button class="pill" :class="{ active: chartMode === 'kline' }" @click="switchChartMode('kline')">日 K 线</button>
                                         </div>
                                         <button class="btn btn-sm" @click="showAdvanced = !showAdvanced">
                                             {{ showAdvanced ? '收起高级查询' : '日期查询' }}
@@ -203,10 +207,13 @@
                             <section class="bento-card bento-pad">
                                 <div class="card-header">
                                     <div class="card-title">
-                                        {{ chartMode === 'single' ? `${selected.code} · ${selected.name} 净值走势` : '多基金区间累计收益率对比 (%)' }}
+                                        {{ chartMode === 'single' ? `${selected.code} · ${selected.name} 净值走势` : chartMode === 'kline' ? `${selected.code} · ${selected.name} 日 K 线 (OHLC)` : '多基金区间累计收益率对比 (%)' }}
                                     </div>
                                     <span class="card-sub" v-if="chartMode === 'single' && summary">
                                         {{ selected.has_holding ? '虚线标注持仓成本 · ' : '' }}{{ summary.count }} 个交易日
+                                    </span>
+                                    <span class="card-sub" v-else-if="chartMode === 'kline'">
+                                        {{ selected.has_holding ? '虚线标注持仓成本 · ' : '' }}{{ dailyRows.length }} 个交易日
                                     </span>
                                 </div>
                                 <div id="fundChart" class="chart-canvas"></div>
@@ -235,15 +242,41 @@
                             </section>
 
                             <!-- 历史明细表 -->
-                            <section v-if="chartMode === 'single'" class="bento-card bento-pad">
+                            <section v-if="chartMode !== 'compare'" class="bento-card bento-pad">
                                 <div class="card-header" style="margin-bottom:0;">
-                                    <div class="card-title">历史净值明细 ({{ tableCountLabel(historyRows.length) }})</div>
+                                    <div class="card-title">
+                                        {{ chartMode === 'kline' ? `每日 OHLC 明细 (${tableCountLabel(dailyRows.length)})` : `历史净值明细 (${tableCountLabel(historyRows.length)})` }}
+                                    </div>
                                     <button class="btn btn-sm" @click="showTable = !showTable">
                                         {{ showTable ? '收起表格' : '展开表格' }}
                                     </button>
                                 </div>
                                 <div v-if="showTable" class="table-scroll" style="margin-top:14px;">
-                                    <table class="data-table">
+                                    <table class="data-table" v-if="chartMode === 'kline'">
+                                        <thead>
+                                            <tr>
+                                                <th>交易日</th>
+                                                <th>开盘</th>
+                                                <th>最高</th>
+                                                <th>最低</th>
+                                                <th>收盘</th>
+                                                <th>日涨跌</th>
+                                                <th>日涨跌幅</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="r in reversedDaily" :key="r.trade_date">
+                                                <td>{{ r.trade_date }}</td>
+                                                <td>{{ fmtNum(r.open, 4) }}</td>
+                                                <td>{{ fmtNum(r.high, 4) }}</td>
+                                                <td>{{ fmtNum(r.low, 4) }}</td>
+                                                <td style="font-weight:600">{{ fmtNum(r.close, 4) }}</td>
+                                                <td :class="deltaTextClass(r.change)">{{ fmtDelta(r.change, 4) }}</td>
+                                                <td :class="deltaTextClass(r.change_pct)">{{ fmtPct(r.change_pct) }}</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                    <table class="data-table" v-else>
                                         <thead>
                                             <tr>
                                                 <th>净值日期</th>
@@ -314,6 +347,7 @@
             setup() {
                 const overviewRows = ref([]);
                 const historyRows = ref([]);
+                const dailyRows = ref([]);
                 const compareSeries = ref({});
                 const summary = ref(null);
                 const selectedCode = ref("");
@@ -329,9 +363,9 @@
                     { key: "ytd", label: "今年以来" },
                     { key: "0", label: "全部" },
                 ];
-                const activePreset = ref("180");
+                const activePreset = ref("30");
                 const showAdvanced = ref(false);
-                const customStart = ref(HW.offsetISO(179));
+                const customStart = ref(HW.offsetISO(29));
                 const customEnd = ref(HW.todayISO());
                 const snapDate = ref(HW.todayISO());
                 const snapshot = ref(null);
@@ -354,12 +388,19 @@
                     overviewRows.value.find(r => r.code === selectedCode.value) || overviewRows.value[0]
                 );
 
-                // 涨/平 -> Fukuga_Kurumi.webp；跌 -> Fukuga_Kurumi_losscut.webp（对比上交易日收盘净值）
+                // 有持仓时按持仓盈亏（对比持仓成本）判断涨跌，无持仓时按较上交易日收盘净值判断
                 const kurumi = computed(() =>
-                    HW.kurumiInfo(selected.value ? selected.value.day_change : 0)
+                    HW.kurumiInfo(
+                        selected.value
+                            ? selected.value.has_holding
+                                ? selected.value.pnl
+                                : selected.value.day_change
+                            : 0
+                    )
                 );
 
                 const reversedHistory = computed(() => [...historyRows.value].reverse().slice(0, 200));
+                const reversedDaily = computed(() => [...dailyRows.value].reverse().slice(0, 200));
 
                 const filteredRows = computed(() => {
                     const q = searchQuery.value.toLowerCase();
@@ -420,6 +461,13 @@
                         if (seq !== historySeq) return;
                         historyRows.value = data.items || [];
                         summary.value = data.summary || null;
+                    } else if (chartMode.value === "kline") {
+                        const data = await HW.fetchJSON(
+                            `/fund/daily?code=${encodeURIComponent(selectedCode.value)}&${qs}`,
+                            signal
+                        );
+                        if (seq !== historySeq) return;
+                        dailyRows.value = data.items || [];
                     } else {
                         const codes = compareCodes.value.length ? compareCodes.value : [selectedCode.value];
                         const data = await HW.fetchJSON(
@@ -464,23 +512,24 @@
                 function renderChart() {
                     if (!chart) return;
 
+                    const costNav = selected.value && selected.value.has_holding ? selected.value.cost_nav : null;
+                    const costMarkLine = costNav != null ? {
+                        silent: true,
+                        symbol: "none",
+                        lineStyle: { type: "dashed", width: 1.5, color: "rgba(255, 91, 98, 0.78)" },
+                        label: {
+                            formatter: "持仓成本",
+                            color: "#ff5b62",
+                            fontSize: 11,
+                            position: "insideEndTop",
+                        },
+                        data: [{ yAxis: costNav }],
+                    } : undefined;
+
                     if (chartMode.value === "single") {
                         const rows = historyRows.value;
                         const zoom = HW.baseDataZoom(rows.length > 40);
                         const bottomPad = zoom.length ? 60 : 34;
-                        const costNav = selected.value && selected.value.has_holding ? selected.value.cost_nav : null;
-                        const costMarkLine = costNav != null ? {
-                            silent: true,
-                            symbol: "none",
-                            lineStyle: { type: "dashed", width: 1.5, color: "rgba(255, 91, 98, 0.78)" },
-                            label: {
-                                formatter: "持仓成本",
-                                color: "#ff5b62",
-                                fontSize: 11,
-                                position: "insideEndTop",
-                            },
-                            data: [{ yAxis: costNav }],
-                        } : undefined;
                         chart.setOption({
                             tooltip: { trigger: "axis", valueFormatter: v => Number(v).toFixed(4) },
                             grid: { left: 58, right: 22, top: 24, bottom: bottomPad },
@@ -500,6 +549,29 @@
                                         { offset: 0, color: "rgba(52,211,153,0.32)" },
                                         { offset: 1, color: "rgba(52,211,153,0)" },
                                     ]),
+                                },
+                                markLine: costMarkLine,
+                            }],
+                        }, true);
+                    } else if (chartMode.value === "kline") {
+                        const rows = dailyRows.value;
+                        const zoom = HW.baseDataZoom(rows.length > 25);
+                        const bottomPad = zoom.length ? 60 : 32;
+                        chart.setOption({
+                            tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+                            grid: { left: 58, right: 22, top: 24, bottom: bottomPad },
+                            dataZoom: zoom,
+                            xAxis: { type: "category", data: rows.map(r => r.trade_date) },
+                            yAxis: { type: "value", scale: true },
+                            series: [{
+                                name: "日 K 线",
+                                type: "candlestick",
+                                data: rows.map(r => [r.open, r.close, r.low, r.high]),
+                                itemStyle: {
+                                    color: "#ff5b62",
+                                    color0: "#22c55e",
+                                    borderColor: "#ff5b62",
+                                    borderColor0: "#22c55e",
                                 },
                                 markLine: costMarkLine,
                             }],
@@ -602,7 +674,7 @@
 
                 watch(selectedCode, () => {
                     snapshot.value = null;
-                    if (chartMode.value === "single") safeLoadHistory();
+                    if (chartMode.value !== "compare") safeLoadHistory();
                 });
 
                 const handleResize = () => chart && chart.resize();
@@ -621,9 +693,9 @@
                 });
 
                 return {
-                    overviewRows, historyRows, summary, selectedCode, selected, error, loading, rangeInfo,
+                    overviewRows, historyRows, dailyRows, summary, selectedCode, selected, error, loading, rangeInfo,
                     presets, activePreset, showAdvanced, customStart, customEnd, snapDate, snapshot,
-                    chartMode, compareCodes, showTable, searchQuery, sortBy, reversedHistory, filteredRows, kurumi,
+                    chartMode, compareCodes, showTable, searchQuery, sortBy, reversedHistory, reversedDaily, filteredRows, kurumi,
                     refreshAll, selectPreset, applyCustomRange, switchChartMode, toggleCompare, querySnapshot,
                     fmtNum: HW.fmtNum, fmtDelta: HW.fmtDelta, fmtPct: HW.fmtPct,
                     deltaClass: HW.deltaClass, deltaTextClass: HW.deltaTextClass,

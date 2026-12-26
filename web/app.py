@@ -30,11 +30,13 @@
     GET /air/history        空气质量历史区间（支持自动降采样与区间统计）
     GET /fx/overview        全部币种最新牌价 + 较上交易日收盘涨跌 + 点差
     GET /fx/history         外汇历史区间（支持单币种统计与多币种对比）
+    GET /fx/daily           外汇日 K 线（OHLC）
     GET /gold/overview      全部贵金属最新价 + 基准/持仓盈亏对比（可选本地配置）
     GET /gold/history       贵金属历史区间（支持自动降采样与区间统计）
     GET /gold/daily         贵金属日 K 线（OHLC）
     GET /fund/overview      全部基金最新净值 + 日涨跌/近7/30/90日/YTD收益
     GET /fund/history       基金历史区间（支持单基金最大回撤统计与多基金对比）
+    GET /fund/daily         基金日 K 线（OHLC）
 """
 
 import json
@@ -1016,6 +1018,75 @@ def fx_history(
     }
 
 
+@app.get("/fx/daily")
+def fx_daily(
+    code: str = Query(default="USD", description="币种代码"),
+    days: int | None = Query(default=None, ge=0, le=3650),
+    start_date: str | None = Query(default=None, description="YYYYMMDD"),
+    end_date: str | None = Query(default=None, description="YYYYMMDD"),
+):
+    """按交易日聚合外汇现汇卖出价 OHLC 日 K 线数据。"""
+    start_dt, end_dt, _ = _resolve_ts_window(days, start_date, end_date, 90)
+    where_sql = (
+        "code = %s AND ts < %s"
+        if start_dt is None
+        else "code = %s AND ts >= %s AND ts < %s"
+    )
+    params = (
+        (TZ_NAME, code, end_dt)
+        if start_dt is None
+        else (TZ_NAME, code, start_dt, end_dt)
+    )
+
+    items = _fetch_all(
+        f"""
+        WITH base AS (
+            SELECT
+                (ts AT TIME ZONE %s)::date AS trade_date,
+                spot_ask,
+                ts
+            FROM fx_rate
+            WHERE {where_sql}
+        ),
+        ordered AS (
+            SELECT
+                trade_date,
+                spot_ask,
+                FIRST_VALUE(spot_ask) OVER (
+                    PARTITION BY trade_date ORDER BY ts ASC
+                ) AS open_price,
+                FIRST_VALUE(spot_ask) OVER (
+                    PARTITION BY trade_date ORDER BY ts DESC
+                ) AS close_price
+            FROM base
+        )
+        SELECT
+            trade_date,
+            MIN(open_price) AS open,
+            MAX(spot_ask) AS high,
+            MIN(spot_ask) AS low,
+            MIN(close_price) AS close,
+            ROUND(AVG(spot_ask)::numeric, 4) AS avg,
+            COUNT(*) AS ticks
+        FROM ordered
+        GROUP BY trade_date
+        ORDER BY trade_date ASC
+        """,
+        params,
+    )
+    prev_close = None
+    for row in items:
+        c = row.get("close")
+        row["change"] = (
+            _round_opt(c - prev_close, 4)
+            if prev_close is not None and c is not None
+            else None
+        )
+        row["change_pct"] = _pct_change(c, prev_close)
+        prev_close = c
+    return {"code": code, "items": items}
+
+
 @app.get("/gold/overview")
 def gold_overview():
     """全部贵金属最新价，附带上一交易日收盘价、当日高低价与基准价对比。"""
@@ -1449,6 +1520,79 @@ def fund_history(
         grouped.setdefault(r["code"], []).append(r)
     summaries = {c: _summarize_fund_items(grouped.get(c, [])) for c in codes}
     return {"codes": codes, "series": grouped, "summaries": summaries}
+
+
+@app.get("/fund/daily")
+def fund_daily(
+    code: str = Query(description="基金代码"),
+    days: int | None = Query(default=None, ge=0, le=3660),
+    start_date: str | None = Query(default=None, description="YYYYMMDD"),
+    end_date: str | None = Query(default=None, description="YYYYMMDD"),
+):
+    """按交易日生成基金净值 OHLC 日 K 线数据（开盘取上一交易日净值）。"""
+    start_d, end_d = _resolve_date_window(days, start_date, end_date, 90)
+    prev_close = None
+    with _DB_POOL.connection() as conn:
+        if start_d is None:
+            rows = _fetch_all(
+                FUND_SELECT
+                + "WHERE f.code = %s AND n.nav_date < %s ORDER BY n.nav_date",
+                (code, end_d),
+                conn=conn,
+            )
+        else:
+            rows = _fetch_all(
+                FUND_SELECT
+                + "WHERE f.code = %s AND n.nav_date >= %s AND n.nav_date < %s "
+                + "ORDER BY n.nav_date",
+                (code, start_d, end_d),
+                conn=conn,
+            )
+            if rows:
+                prev_row = _fetch_one(
+                    "SELECT n.net_value "
+                    "FROM fund_nav AS n "
+                    "JOIN fund AS f ON f.id = n.fund_id "
+                    "WHERE f.code = %s AND n.nav_date < %s "
+                    "ORDER BY n.nav_date DESC LIMIT 1",
+                    (code, start_d),
+                    conn=conn,
+                )
+                if prev_row is not None:
+                    prev_close = prev_row.get("net_value")
+
+    items = []
+    for row in rows:
+        close = row.get("net_value")
+        if close is None:
+            continue
+        open_price = prev_close if prev_close is not None else close
+        open_r = _round_opt(open_price, 4)
+        close_r = _round_opt(close, 4)
+        items.append(
+            {
+                "trade_date": row.get("nav_date"),
+                "open": open_r,
+                "high": max(open_r, close_r),
+                "low": min(open_r, close_r),
+                "close": close_r,
+                "avg": close_r,
+                "ticks": 1,
+                "change": (
+                    _round_opt(close - prev_close, 4)
+                    if prev_close is not None
+                    else None
+                ),
+                "change_pct": _pct_change(close, prev_close),
+            }
+        )
+        prev_close = close
+
+    return {
+        "code": code,
+        "name": rows[0].get("name") if rows else None,
+        "items": items,
+    }
 
 
 if __name__ == "__main__":
