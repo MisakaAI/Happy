@@ -218,3 +218,4 @@ alembic/*
 
 cron/yunzhijia*.py
 cron/.oa_phone_state
+web/holdings.json

@@ -4,115 +4,722 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>实时外汇汇率</title>
+    <title>外汇终端 · Happy</title>
+    <link rel="stylesheet" href="/assets/theme.css">
     <script src="https://cdn.jsdelivr.net/npm/vue@3.5.39/dist/vue.global.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js"></script>
+    <script src="/assets/common.js"></script>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { min-height: 100vh; color: #f7fbff; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: radial-gradient(circle at 15% 10%, #287a78 0, transparent 35%), linear-gradient(135deg, #102d3b, #18233d 65%, #252044); }
-        nav { position: fixed; z-index: 10; top: 18px; left: 50%; display: flex; gap: 6px; padding: 6px; transform: translateX(-50%); border: 1px solid rgba(255,255,255,.14); border-radius: 999px; background: rgba(8,20,35,.55); backdrop-filter: blur(14px); }
-        nav a { padding: 8px 14px; color: rgba(255,255,255,.7); font-size: 13px; text-decoration: none; border-radius: 999px; }
-        nav a.active, nav a:hover { color: #fff; background: rgba(255,255,255,.14); }
-        #app { width: min(1100px, 100%); min-height: 100vh; margin: auto; padding: 96px 24px 40px; }
-        header { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin-bottom: 24px; }
-        h1 { font-size: clamp(28px, 5vw, 46px); letter-spacing: -.04em; }
-        .sub { margin-top: 7px; color: rgba(255,255,255,.58); font-size: 13px; }
-        select { min-width: 170px; padding: 11px 14px; color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 12px; outline: none; background: #20334a; }
-        .panel { border: 1px solid rgba(255,255,255,.14); border-radius: 22px; background: rgba(255,255,255,.08); box-shadow: 0 18px 45px rgba(0,0,0,.2); backdrop-filter: blur(14px); }
-        .hero { display: grid; grid-template-columns: 1.25fr 1fr; gap: 22px; padding: 25px; }
-        .hero-name { color: rgba(255,255,255,.62); font-size: 14px; }
-        .hero-code { margin: 5px 0 16px; font-size: 31px; font-weight: 700; }
-        .updated { color: rgba(255,255,255,.48); font-size: 12px; }
-        .quotes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
-        .quote { padding: 14px; border-radius: 14px; background: rgba(255,255,255,.075); }
-        .quote strong { display: block; font-size: 20px; }
-        .quote span { color: rgba(255,255,255,.5); font-size: 11px; }
-        .chart { height: 390px; margin-top: 22px; padding: 12px; }
-        .list-title { margin: 30px 0 13px; font-size: 14px; color: rgba(255,255,255,.65); }
-        .currency-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
-        .currency { padding: 16px; cursor: pointer; transition: transform .18s, background .18s; }
-        .currency:hover, .currency.selected { transform: translateY(-2px); background: rgba(255,255,255,.14); }
-        .currency .top { display: flex; justify-content: space-between; gap: 8px; }
-        .currency .name { color: rgba(255,255,255,.58); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .currency .value { margin-top: 12px; font-size: 21px; font-weight: 650; }
-        .empty { padding: 50px; color: rgba(255,255,255,.55); text-align: center; }
-        @media (max-width: 700px) { nav a { padding: 7px 9px; } #app { padding-inline: 15px; } header { align-items: stretch; flex-direction: column; } .hero { grid-template-columns: 1fr; } .chart { height: 330px; } }
+        .fx-quotes-row {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 10px;
+        }
+
+        .fx-quote-tile {
+            padding: 12px 14px;
+            border-radius: 14px;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border);
+        }
+
+        .fx-quote-tile .q-lbl {
+            font-size: 11px;
+            color: var(--text-3);
+            margin-bottom: 4px;
+        }
+
+        .fx-quote-tile .q-val {
+            font-size: 19px;
+            font-weight: 700;
+        }
+
+        .conv-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+
+        .conv-out {
+            padding: 12px 14px;
+            border-radius: 12px;
+            background: rgba(45, 212, 191, 0.08);
+            border: 1px solid rgba(45, 212, 191, 0.22);
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .conv-out strong {
+            font-size: 20px;
+            color: var(--text-1);
+        }
+
+        @media (max-width: 720px) {
+            .fx-quotes-row {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
     </style>
 </head>
 
-<body>
-    <nav><a href="/weather">天气</a><a class="active" href="/fx">外汇</a><a href="/fund">基金</a><a href="/gold">黄金</a></nav>
-    <div id="app">
-        <header>
-            <div><h1>外汇实时牌价</h1><div class="sub">招商银行牌价 · 100 单位外币兑人民币</div></div>
-            <select v-model="selectedCode"><option v-for="item in latestRows" :key="item.code" :value="item.code">{{ item.code }} · {{ item.name }}</option></select>
-        </header>
-
-        <template v-if="selected">
-            <section class="panel hero">
-                <div><div class="hero-name">{{ selected.name }}</div><div class="hero-code">{{ selected.code }} / CNY</div><div class="updated">更新时间 {{ selected.ts }}</div></div>
-                <div class="quotes">
-                    <div class="quote"><strong>{{ number(selected.spot_bid) }}</strong><span>现汇买入</span></div>
-                    <div class="quote"><strong>{{ number(selected.spot_ask) }}</strong><span>现汇卖出</span></div>
-                    <div class="quote"><strong>{{ number(selected.cash_bid) }}</strong><span>现钞买入</span></div>
-                    <div class="quote"><strong>{{ number(selected.cash_ask) }}</strong><span>现钞卖出</span></div>
-                </div>
-            </section>
-            <div id="fxChart" class="panel chart"></div>
-            <div class="list-title">全部币种</div>
-            <div class="currency-list">
-                <div v-for="item in latestRows" :key="item.code" class="panel currency" :class="{ selected: item.code === selectedCode }" @click="selectedCode = item.code">
-                    <div class="top"><strong>{{ item.code }}</strong><span class="name">{{ item.name }}</span></div>
-                    <div class="value">{{ number(item.spot_ask) }}</div><div class="updated">现汇卖出</div>
-                </div>
+<body class="theme-fx">
+    <div class="app-shell">
+        <nav class="side-rail">
+            <a class="rail-brand" href="/weather" title="Happy Platform">HP</a>
+            <div class="rail-links">
+                <a class="rail-item" href="/weather"><span class="ico">🌤</span><span>天气</span></a>
+                <a class="rail-item active" href="/fx"><span class="ico">💱</span><span>外汇</span></a>
+                <a class="rail-item" href="/gold"><span class="ico">🪙</span><span>黄金</span></a>
+                <a class="rail-item" href="/fund"><span class="ico">📈</span><span>基金</span></a>
             </div>
-        </template>
-        <div v-else class="panel empty">{{ error || '暂无外汇数据' }}</div>
+        </nav>
+
+        <main id="app" class="main-stage">
+            <div class="stage-inner">
+                <div class="top-strip">
+                    <div class="eyebrow">
+                        <span class="live-dot"></span>
+                        <span>FX TERMINAL · 招商银行牌价（100 外币 / CNY）</span>
+                        <span v-if="rangeInfo">· {{ rangeInfo }}</span>
+                    </div>
+                    <div class="strip-actions">
+                        <button class="btn btn-sm" @click="refreshAll" :disabled="loading">
+                            {{ loading ? '同步中…' : '↻ 刷新牌价' }}
+                        </button>
+                    </div>
+                </div>
+
+                <div v-if="error" class="alert-bar alert-error">
+                    <span>⚠️ {{ error }}</span>
+                    <button class="alert-close" @click="error = ''" title="关闭">×</button>
+                </div>
+                <div v-if="notice" class="alert-bar alert-info">
+                    <span>ℹ️ {{ notice }}</span>
+                    <button class="alert-close" @click="notice = ''" title="关闭">×</button>
+                </div>
+
+                <template v-if="selected">
+                    <!-- 开放式 Editorial Hero + 无框融入背景的久留美 -->
+                    <section class="editorial-hero">
+                        <div class="hero-left">
+                            <div class="hero-kicker">
+                                <span style="font-weight:700;color:var(--text-1)">{{ selected.code }} / CNY</span>
+                                <span>{{ selected.name }}</span>
+                                <span class="badge" :class="deltaClass(selected.change)">
+                                    较上交易日收盘 {{ fmtDelta(selected.change, 4) }} ({{ fmtPct(selected.change_pct) }})
+                                </span>
+                            </div>
+                            <div class="hero-figure-row">
+                                <div class="hero-figure num">{{ fmtNum(selected.spot_ask, 4, true) }}</div>
+                                <span class="hero-unit">现汇卖出</span>
+                            </div>
+                            <div class="hero-subline">
+                                <span>更新时间 {{ selected.ts }}</span>
+                                <span v-if="selected.prev_close">上交易日收盘 {{ fmtNum(selected.prev_close, 4, true) }}</span>
+                                <span>现汇买卖点差 <strong class="num" style="color:var(--text-1)">{{ fmtNum(selected.spread, 4, true) }}</strong></span>
+                            </div>
+
+                            <div class="fx-quotes-row">
+                                <div class="fx-quote-tile">
+                                    <div class="q-lbl">现汇买入</div>
+                                    <div class="q-val num">{{ fmtNum(selected.spot_bid, 4, true) }}</div>
+                                </div>
+                                <div class="fx-quote-tile">
+                                    <div class="q-lbl">现汇卖出</div>
+                                    <div class="q-val num">{{ fmtNum(selected.spot_ask, 4, true) }}</div>
+                                </div>
+                                <div class="fx-quote-tile">
+                                    <div class="q-lbl">现钞买入</div>
+                                    <div class="q-val num">{{ fmtNum(selected.cash_bid, 4, true) }}</div>
+                                </div>
+                                <div class="fx-quote-tile">
+                                    <div class="q-lbl">现钞卖出</div>
+                                    <div class="q-val num">{{ fmtNum(selected.cash_ask, 4, true) }}</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 透明底立绘直接融入页面背景 -->
+                        <div class="kurumi-stage" :class="kurumi.stateClass">
+                            <div class="kurumi-artwork">
+                                <img :src="kurumi.img" alt="Fukuga Kurumi">
+                            </div>
+                            <div class="kurumi-caption">
+                                <span class="kurumi-quote">「{{ kurumi.quote }}」</span>
+                                <span class="kurumi-delta-note num" :class="deltaTextClass(selected.change)">
+                                    {{ fmtPct(selected.change_pct) }}
+                                </span>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- 双栏 Bento 工作区 -->
+                    <div class="workspace-grid">
+                        <div class="workspace-main">
+                            <!-- 查询命令条 -->
+                            <section class="bento-card command-bar">
+                                <div class="command-row">
+                                    <div class="pill-group">
+                                        <button v-for="p in presets" :key="p.key" class="pill"
+                                            :class="{ active: activePreset === p.key }" @click="selectPreset(p.key)">
+                                            {{ p.label }}
+                                        </button>
+                                    </div>
+                                    <div class="inline-group">
+                                        <div class="pill-group">
+                                            <button class="pill" :class="{ active: chartMode === 'single' }" @click="switchChartMode('single')">单币种</button>
+                                            <button class="pill" :class="{ active: chartMode === 'compare' }" @click="switchChartMode('compare')">多币种对比</button>
+                                        </div>
+                                        <button class="btn btn-sm" @click="showAdvanced = !showAdvanced">
+                                            {{ showAdvanced ? '收起高级查询' : '日期 / 时刻查询' }}
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div v-if="showAdvanced" class="command-row" style="padding-top:8px;border-top:1px solid var(--border);">
+                                    <div class="inline-group">
+                                        <span class="muted-label">区间</span>
+                                        <input type="date" class="control-input" v-model="customStart">
+                                        <span class="muted-label">至</span>
+                                        <input type="date" class="control-input" v-model="customEnd">
+                                        <button class="btn btn-primary btn-sm" @click="applyCustomRange">查询区间</button>
+                                    </div>
+                                    <div class="inline-group">
+                                        <span class="muted-label">精确时刻</span>
+                                        <input type="date" class="control-input" v-model="snapDate">
+                                        <input type="time" class="control-input" v-model="snapTime">
+                                        <button class="btn btn-sm" @click="querySnapshot">查时刻</button>
+                                        <button v-if="snapshot" class="btn btn-sm" @click="snapshot = null">清除</button>
+                                    </div>
+                                </div>
+
+                                <div v-if="chartMode === 'compare'" class="compare-chips">
+                                    <span class="muted-label">对比币种（最多 4 个）：</span>
+                                    <button v-for="item in overviewRows" :key="item.code" class="chip"
+                                        :class="{ active: compareCodes.includes(item.code) }" @click="toggleCompare(item.code)">
+                                        {{ item.code }} {{ item.name }}
+                                    </button>
+                                </div>
+                            </section>
+
+                            <!-- 精确时刻快照 -->
+                            <section v-if="snapshot" class="bento-card snapshot-bar">
+                                <strong>⏱ {{ selected.code }} 时刻快照（目标 {{ snapshot.target }}）</strong>：
+                                <template v-if="snapshot.data">
+                                    现汇买 <strong class="num">{{ fmtNum(snapshot.data.spot_bid, 4, true) }}</strong> ·
+                                    现汇卖 <strong class="num">{{ fmtNum(snapshot.data.spot_ask, 4, true) }}</strong> ·
+                                    现钞买 <strong class="num">{{ fmtNum(snapshot.data.cash_bid, 4, true) }}</strong> ·
+                                    现钞卖 <strong class="num">{{ fmtNum(snapshot.data.cash_ask, 4, true) }}</strong>
+                                    <span class="muted-label">（{{ snapshot.data.ts }}）</span>
+                                </template>
+                                <span v-else class="muted-label">未找到接近记录</span>
+                            </section>
+
+                            <!-- 主图表卡片 -->
+                            <section class="bento-card bento-pad">
+                                <div class="card-header">
+                                    <div class="card-title">
+                                        {{ chartMode === 'single' ? `${selected.code} · ${selected.name} 四价走势` : `多币种涨跌幅对比 (${compareCodes.join(' / ')})` }}
+                                    </div>
+                                    <span class="card-sub">{{ bucketLabel }}</span>
+                                </div>
+                                <div id="fxChart" class="chart-canvas"></div>
+                            </section>
+
+                            <!-- 区间 KPI 带 -->
+                            <section class="kpi-strip" v-if="chartMode === 'single' && summary">
+                                <div class="kpi-tile">
+                                    <div class="kpi-label">区间最高</div>
+                                    <div class="kpi-value">{{ fmtNum(summary.high, 4, true) }}</div>
+                                </div>
+                                <div class="kpi-tile">
+                                    <div class="kpi-label">区间最低</div>
+                                    <div class="kpi-value">{{ fmtNum(summary.low, 4, true) }}</div>
+                                </div>
+                                <div class="kpi-tile">
+                                    <div class="kpi-label">区间均价</div>
+                                    <div class="kpi-value">{{ fmtNum(summary.avg, 4, true) }}</div>
+                                </div>
+                                <div class="kpi-tile">
+                                    <div class="kpi-label">区间涨跌</div>
+                                    <div class="kpi-value" :class="deltaTextClass(summary.change)">{{ fmtDelta(summary.change, 4) }}</div>
+                                    <div class="kpi-sub" :class="deltaTextClass(summary.change_pct)">{{ fmtPct(summary.change_pct) }}</div>
+                                </div>
+                                <div class="kpi-tile">
+                                    <div class="kpi-label">样本点数</div>
+                                    <div class="kpi-value">{{ summary.count }}</div>
+                                </div>
+                            </section>
+
+                            <!-- 历史明细表 -->
+                            <section v-if="chartMode === 'single'" class="bento-card bento-pad">
+                                <div class="card-header" style="margin-bottom:0;">
+                                    <div class="card-title">历史牌价明细 ({{ tableCountLabel(historyRows.length) }})</div>
+                                    <button class="btn btn-sm" @click="showTable = !showTable">
+                                        {{ showTable ? '收起表格' : '展开表格' }}
+                                    </button>
+                                </div>
+                                <div v-if="showTable" class="table-scroll" style="margin-top:14px;">
+                                    <table class="data-table">
+                                        <thead>
+                                            <tr>
+                                                <th>时间</th>
+                                                <th>现汇买入</th>
+                                                <th>现汇卖出</th>
+                                                <th>现钞买入</th>
+                                                <th>现钞卖出</th>
+                                                <th>点差</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="r in reversedHistory" :key="r.ts">
+                                                <td>{{ r.ts }}</td>
+                                                <td>{{ fmtNum(r.spot_bid, 4, true) }}</td>
+                                                <td style="font-weight:600">{{ fmtNum(r.spot_ask, 4, true) }}</td>
+                                                <td>{{ fmtNum(r.cash_bid, 4, true) }}</td>
+                                                <td>{{ fmtNum(r.cash_ask, 4, true) }}</td>
+                                                <td>{{ fmtNum(rowSpread(r), 4, true) }}</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </section>
+                        </div>
+
+                        <!-- 右侧边栏：快捷换算器 + 全部币种观察列表 -->
+                        <aside class="workspace-side">
+                            <section class="bento-card bento-pad">
+                                <div class="card-header">
+                                    <div class="card-title">🧮 实时汇率换算</div>
+                                    <span class="card-sub">{{ selected.code }}</span>
+                                </div>
+                                <div class="conv-grid">
+                                    <input type="number" min="0" step="100" class="control-input num" v-model.number="convAmount">
+                                    <select class="control-select" v-model="convDir">
+                                        <option value="toCny">{{ selected.code }} → CNY</option>
+                                        <option value="fromCny">CNY → {{ selected.code }}</option>
+                                    </select>
+                                </div>
+                                <select class="control-select" style="width:100%;margin-bottom:10px;" v-model="convRateType">
+                                    <option value="spot_ask">现汇卖出（购汇）</option>
+                                    <option value="spot_bid">现汇买入（结汇）</option>
+                                    <option value="cash_ask">现钞卖出</option>
+                                    <option value="cash_bid">现钞买入</option>
+                                </select>
+                                <div class="conv-out">
+                                    <span class="muted-label">换算结果</span>
+                                    <strong class="num">{{ convertedText }}</strong>
+                                </div>
+                            </section>
+
+                            <section class="bento-card bento-pad">
+                                <div class="card-header">
+                                    <div class="card-title">全部币种 ({{ filteredRows.length }})</div>
+                                </div>
+                                <div class="inline-group" style="margin-bottom:10px;">
+                                    <input type="text" class="control-input" style="flex:1;min-width:110px;" placeholder="搜索 USD / 日元" v-model.trim="searchQuery">
+                                    <select class="control-select" v-model="sortBy">
+                                        <option value="code">代码</option>
+                                        <option value="change_desc">涨幅↓</option>
+                                        <option value="change_asc">跌幅↓</option>
+                                        <option value="price_desc">牌价↓</option>
+                                    </select>
+                                </div>
+                                <div class="watchlist-scroll">
+                                    <div v-for="item in filteredRows" :key="item.code" class="watchlist-item"
+                                        :class="{ active: item.code === selectedCode }" @click="selectedCode = item.code">
+                                        <div class="wl-left">
+                                            <div class="wl-code">{{ item.code }}</div>
+                                            <div class="wl-name">{{ item.name }}</div>
+                                        </div>
+                                        <div class="wl-right">
+                                            <div class="wl-price num">{{ fmtNum(item.spot_ask, 4, true) }}</div>
+                                            <div class="wl-sub num" :class="deltaTextClass(item.change)">{{ fmtPct(item.change_pct) }}</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </section>
+                        </aside>
+                    </div>
+                </template>
+                <div v-else class="bento-card empty-state">{{ error || '暂无外汇数据' }}</div>
+            </div>
+        </main>
     </div>
 
     <script>
         const { createApp, ref, computed, watch, nextTick, onMounted, onBeforeUnmount } = Vue;
-        createApp({ setup() {
-            const latestRows = ref([]), todayRows = ref([]), selectedCode = ref('USD'), error = ref('');
-            const selected = computed(() => latestRows.value.find(row => row.code === selectedCode.value) || latestRows.value[0]);
-            let chart = null, timer = null;
-            const number = value => value == null ? '--' : Number(value).toFixed(4).replace(/0+$/, '').replace(/\.$/, '');
-            const time = value => value ? value.slice(11, 16) : '--';
-            function render() {
-                if (!chart) return;
-                const rows = todayRows.value.filter(row => row.code === selectedCode.value);
-                chart.setOption({
-                    title: { text: `${selectedCode.value} 今日走势`, left: 'center', textStyle: { color: '#fff', fontSize: 16 } },
-                    tooltip: { trigger: 'axis' }, legend: { bottom: 0, textStyle: { color: 'rgba(255,255,255,.7)' } },
-                    grid: { left: 52, right: 24, top: 48, bottom: 48 },
-                    xAxis: { type: 'category', boundaryGap: false, data: rows.map(row => time(row.ts)), axisLabel: { color: 'rgba(255,255,255,.55)' }, axisLine: { lineStyle: { color: 'rgba(255,255,255,.18)' } } },
-                    yAxis: { type: 'value', scale: true, axisLabel: { color: 'rgba(255,255,255,.55)' }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.1)' } } },
-                    series: [
-                        { name: '现汇买入', type: 'line', smooth: true, showSymbol: false, data: rows.map(row => row.spot_bid), lineStyle: { color: '#55d6be' } },
-                        { name: '现汇卖出', type: 'line', smooth: true, showSymbol: false, data: rows.map(row => row.spot_ask), lineStyle: { color: '#ffcb77' } },
-                        { name: '现钞买入', type: 'line', smooth: true, showSymbol: false, data: rows.map(row => row.cash_bid), lineStyle: { color: '#8ab4f8' } },
-                        { name: '现钞卖出', type: 'line', smooth: true, showSymbol: false, data: rows.map(row => row.cash_ask), lineStyle: { color: '#f78fb3' } },
-                    ],
-                }, true);
-            }
-            async function load() {
-                try {
-                    const [latestResponse, todayResponse] = await Promise.all([fetch('/fx/now'), fetch('/fx/today')]);
-                    if (!latestResponse.ok || !todayResponse.ok) throw new Error('接口请求失败');
-                    latestRows.value = await latestResponse.json(); todayRows.value = await todayResponse.json();
-                    if (!latestRows.value.some(row => row.code === selectedCode.value) && latestRows.value.length) selectedCode.value = latestRows.value[0].code;
-                    error.value = '';
+        const HW = window.HappyWeb;
+        HW.registerGlassTheme(echarts);
+
+        createApp({
+            setup() {
+                const overviewRows = ref([]);
+                const historyRows = ref([]);
+                const compareSeries = ref({});
+                const summary = ref(null);
+                const bucketSeconds = ref(0);
+                const selectedCode = ref("USD");
+                const error = ref("");
+                const notice = ref("");
+                const loading = ref(false);
+                const rangeInfo = ref("");
+
+                const presets = [
+                    { key: "1", label: "今日" },
+                    { key: "3", label: "近 3 天" },
+                    { key: "7", label: "近 7 天" },
+                    { key: "30", label: "近 30 天" },
+                    { key: "90", label: "近 90 天" },
+                    { key: "0", label: "全部" },
+                ];
+                const activePreset = ref("3");
+                const showAdvanced = ref(false);
+                const customStart = ref(HW.offsetISO(6));
+                const customEnd = ref(HW.todayISO());
+                const snapDate = ref(HW.todayISO());
+                const snapTime = ref("12:00");
+                const snapshot = ref(null);
+
+                const chartMode = ref("single");
+                const compareCodes = ref(["USD", "JPY", "EUR"]);
+                const showTable = ref(false);
+                const searchQuery = ref("");
+                const sortBy = ref("code");
+
+                const convAmount = ref(100);
+                const convDir = ref("toCny");
+                const convRateType = ref("spot_ask");
+
+                let chart = null;
+                let timer = null;
+                let overviewController = null;
+                let historyController = null;
+                let snapController = null;
+                let overviewSeq = 0;
+                let historySeq = 0;
+                let snapSeq = 0;
+                let didInitialFallback = false;
+
+                const selected = computed(() =>
+                    overviewRows.value.find(r => r.code === selectedCode.value) || overviewRows.value[0]
+                );
+
+                // 涨/平 -> Fukuga_Kurumi.webp；跌 -> Fukuga_Kurumi_losscut.webp（对比上交易日收盘价）
+                const kurumi = computed(() => HW.kurumiInfo(selected.value ? selected.value.change : 0));
+
+                const isMultiDay = computed(() => activePreset.value !== "1");
+                const reversedHistory = computed(() => [...historyRows.value].reverse().slice(0, 200));
+
+                const bucketLabel = computed(() => {
+                    const b = bucketSeconds.value;
+                    if (!b) return "分钟原始粒度";
+                    if (b < 3600) return `按 ${b / 60} 分钟聚合`;
+                    if (b < 86400) return `按 ${b / 3600} 小时聚合`;
+                    return "按天聚合";
+                });
+
+                const convertedText = computed(() => {
+                    const row = selected.value;
+                    if (!row || !convAmount.value || convAmount.value < 0) return "--";
+                    const rate = Number(row[convRateType.value]);
+                    if (!rate) return "--";
+                    if (convDir.value === "toCny") {
+                        return `${HW.fmtNum((convAmount.value * rate) / 100, 2)} CNY`;
+                    }
+                    return `${HW.fmtNum((convAmount.value / rate) * 100, 2)} ${row.code}`;
+                });
+
+                const filteredRows = computed(() => {
+                    const q = searchQuery.value.toLowerCase();
+                    let list = overviewRows.value.filter(r =>
+                        !q || r.code.toLowerCase().includes(q) || String(r.name || "").toLowerCase().includes(q)
+                    );
+                    if (sortBy.value === "change_desc") {
+                        list = [...list].sort((a, b) => (b.change_pct ?? -999) - (a.change_pct ?? -999));
+                    } else if (sortBy.value === "change_asc") {
+                        list = [...list].sort((a, b) => (a.change_pct ?? 999) - (b.change_pct ?? 999));
+                    } else if (sortBy.value === "price_desc") {
+                        list = [...list].sort((a, b) => (b.spot_ask ?? 0) - (a.spot_ask ?? 0));
+                    }
+                    return list;
+                });
+
+                function rowSpread(r) {
+                    if (!r || r.spot_ask == null || r.spot_bid == null) return null;
+                    return r.spot_ask - r.spot_bid;
+                }
+
+                function buildWindowQs() {
+                    if (activePreset.value === "custom") {
+                        return `start_date=${HW.toYYYYMMDD(customStart.value)}&end_date=${HW.toYYYYMMDD(customEnd.value)}`;
+                    }
+                    return `days=${activePreset.value}`;
+                }
+
+                async function loadOverview() {
+                    if (overviewController) overviewController.abort();
+                    overviewController = new AbortController();
+                    const seq = ++overviewSeq;
+                    const rows = await HW.fetchJSON("/fx/overview", overviewController.signal);
+                    if (seq !== overviewSeq) return;
+                    overviewRows.value = rows;
+                    if (!overviewRows.value.some(r => r.code === selectedCode.value) && overviewRows.value.length) {
+                        selectedCode.value = overviewRows.value[0].code;
+                    }
+                    const available = new Set(overviewRows.value.map(r => r.code));
+                    compareCodes.value = compareCodes.value.filter(c => available.has(c));
+                    if (!compareCodes.value.length && overviewRows.value.length) {
+                        compareCodes.value = overviewRows.value.slice(0, 3).map(r => r.code);
+                    }
+                }
+
+                async function loadHistory({ preserveZoom = false, allowFallback = false } = {}) {
+                    if (!selectedCode.value) return;
+                    if (historyController) historyController.abort();
+                    historyController = new AbortController();
+                    const seq = ++historySeq;
+                    const { signal } = historyController;
+                    const qs = buildWindowQs();
+                    if (chartMode.value === "single") {
+                        const data = await HW.fetchJSON(
+                            `/fx/history?code=${encodeURIComponent(selectedCode.value)}&${qs}`,
+                            signal
+                        );
+                        if (seq !== historySeq) return;
+                        const items = data.items || [];
+                        if (!items.length && allowFallback && !didInitialFallback && selected.value?.ts) {
+                            didInitialFallback = true;
+                            const latestDay = selected.value.ts.slice(0, 10);
+                            customStart.value = HW.offsetDateISO(latestDay, -2);
+                            customEnd.value = latestDay;
+                            activePreset.value = "custom";
+                            notice.value = `近 3 天暂无交易数据（可能为非交易日），已自动展示最近有数据的交易区间（${customStart.value} ~ ${customEnd.value}）。`;
+                            await loadHistory({ preserveZoom: false, allowFallback: false });
+                            return;
+                        }
+                        historyRows.value = items;
+                        summary.value = data.summary || null;
+                        bucketSeconds.value = data.bucket_seconds || 0;
+                        if (!items.length && !notice.value) {
+                            notice.value = "当前区间暂无外汇牌价数据（可能为非交易日），可切换更长时间区间。";
+                        } else if (items.length && !allowFallback && activePreset.value !== "custom") {
+                            notice.value = "";
+                        }
+                    } else {
+                        const codes = compareCodes.value.length ? compareCodes.value : [selectedCode.value];
+                        const data = await HW.fetchJSON(
+                            `/fx/history?code=${encodeURIComponent(codes.join(","))}&${qs}`,
+                            signal
+                        );
+                        if (seq !== historySeq) return;
+                        compareSeries.value = data.series || { [codes[0]]: data.items || [] };
+                        bucketSeconds.value = data.bucket_seconds || 0;
+                    }
+                    error.value = "";
                     await nextTick();
-                    if (!chart) chart = echarts.init(document.getElementById('fxChart'));
-                    render();
-                } catch (e) { error.value = `加载失败：${e.message}`; }
-            }
-            watch(selectedCode, render);
-            const resize = () => chart && chart.resize();
-            onMounted(async () => { window.addEventListener('resize', resize); await load(); timer = setInterval(load, 60000); });
-            onBeforeUnmount(() => { clearInterval(timer); window.removeEventListener('resize', resize); chart && chart.dispose(); });
-            return { latestRows, selectedCode, selected, error, number };
-        }}).mount('#app');
+                    if (!chart) chart = echarts.init(document.getElementById("fxChart"), "happy-glass");
+                    renderChart(preserveZoom);
+                }
+
+                async function loadMeta() {
+                    try {
+                        const meta = await HW.fetchJSON("/meta/ranges");
+                        if (meta.fx && meta.fx.min_ts && meta.fx.max_ts) {
+                            rangeInfo.value = `${meta.fx.min_ts.slice(0, 10)} ~ ${meta.fx.max_ts.slice(0, 10)}`;
+                        }
+                    } catch {
+                        // ignore
+                    }
+                }
+
+                async function refreshAll({ isAuto = false, isInitial = false } = {}) {
+                    if (!isAuto) loading.value = true;
+                    try {
+                        await loadOverview();
+                        await loadHistory({ preserveZoom: isAuto, allowFallback: isInitial });
+                        error.value = "";
+                    } catch (e) {
+                        if (!HW.isAbortError(e)) {
+                            error.value = `加载失败：${e.message}`;
+                        }
+                    } finally {
+                        if (!isAuto) loading.value = false;
+                    }
+                }
+
+                function renderChart(preserveZoom = false) {
+                    if (!chart) return;
+                    const multi = isMultiDay.value;
+
+                    if (chartMode.value === "single") {
+                        const rows = historyRows.value;
+                        let zoom = HW.baseDataZoom(rows.length > 50);
+                        if (preserveZoom) zoom = HW.preserveDataZoom(chart, zoom);
+                        const bottomPad = zoom.length ? 64 : 40;
+                        const avgVal = summary.value && summary.value.avg;
+                        chart.setOption({
+                            tooltip: { trigger: "axis" },
+                            legend: { bottom: 0 },
+                            grid: { left: 54, right: 22, top: 24, bottom: bottomPad },
+                            dataZoom: zoom,
+                            xAxis: { type: "category", boundaryGap: false, data: rows.map(r => HW.shortTs(r.ts, multi)) },
+                            yAxis: { type: "value", scale: true },
+                            series: [
+                                { name: "现汇买入", type: "line", smooth: true, showSymbol: false, data: rows.map(r => r.spot_bid), lineStyle: { width: 2.2, color: "#2dd4bf" }, itemStyle: { color: "#2dd4bf" } },
+                                {
+                                    name: "现汇卖出", type: "line", smooth: true, showSymbol: false,
+                                    data: rows.map(r => r.spot_ask),
+                                    lineStyle: { width: 2.6, color: "#fbbf24" },
+                                    itemStyle: { color: "#fbbf24" },
+                                    markLine: avgVal ? {
+                                        silent: true, symbol: "none",
+                                        lineStyle: { type: "dashed", color: "rgba(251,191,36,0.42)" },
+                                        label: { formatter: `均值 ${avgVal}`, color: "#fbbf24", fontSize: 11 },
+                                        data: [{ yAxis: avgVal }],
+                                    } : undefined,
+                                },
+                                { name: "现钞买入", type: "line", smooth: true, showSymbol: false, data: rows.map(r => r.cash_bid), lineStyle: { width: 1.8, color: "#60a5fa" }, itemStyle: { color: "#60a5fa" } },
+                                { name: "现钞卖出", type: "line", smooth: true, showSymbol: false, data: rows.map(r => r.cash_ask), lineStyle: { width: 1.8, color: "#fb7185" }, itemStyle: { color: "#fb7185" } },
+                            ],
+                        }, true);
+                    } else {
+                        const palette = ["#2dd4bf", "#fbbf24", "#60a5fa", "#fb7185"];
+                        const allTs = Array.from(
+                            new Set(Object.values(compareSeries.value).flat().map(r => r.ts))
+                        ).sort();
+                        let zoom = HW.baseDataZoom(allTs.length > 50);
+                        if (preserveZoom) zoom = HW.preserveDataZoom(chart, zoom);
+                        const bottomPad = zoom.length ? 64 : 40;
+
+                        const series = compareCodes.value.map((code, idx) => {
+                            const rows = compareSeries.value[code] || [];
+                            const base = rows.length ? rows[0].spot_ask : null;
+                            const map = new Map(rows.map(r => [r.ts, base ? Number(((r.spot_ask - base) / base * 100).toFixed(3)) : null]));
+                            return {
+                                name: code,
+                                type: "line",
+                                smooth: true,
+                                showSymbol: false,
+                                connectNulls: true,
+                                data: allTs.map(t => map.has(t) ? map.get(t) : null),
+                                lineStyle: { width: 2.4, color: palette[idx % palette.length] },
+                                itemStyle: { color: palette[idx % palette.length] },
+                            };
+                        });
+
+                        chart.setOption({
+                            tooltip: { trigger: "axis", valueFormatter: v => v == null ? "--" : `${v >= 0 ? "+" : ""}${v}%` },
+                            legend: { bottom: 0 },
+                            grid: { left: 54, right: 22, top: 24, bottom: bottomPad },
+                            dataZoom: zoom,
+                            xAxis: { type: "category", boundaryGap: false, data: allTs.map(t => HW.shortTs(t, multi)) },
+                            yAxis: { type: "value", scale: true, axisLabel: { formatter: "{value}%" } },
+                            series,
+                        }, true);
+                    }
+                }
+
+                async function safeLoadHistory(opts = {}) {
+                    try {
+                        await loadHistory(opts);
+                    } catch (e) {
+                        if (!HW.isAbortError(e)) {
+                            error.value = `查询失败：${e.message}`;
+                        }
+                    }
+                }
+
+                async function selectPreset(key) {
+                    notice.value = "";
+                    activePreset.value = key;
+                    await safeLoadHistory({ preserveZoom: false });
+                }
+
+                async function applyCustomRange() {
+                    if (!customStart.value || !customEnd.value) return;
+                    if (customStart.value > customEnd.value) {
+                        error.value = "结束日期不能早于开始日期";
+                        return;
+                    }
+                    notice.value = "";
+                    activePreset.value = "custom";
+                    await safeLoadHistory({ preserveZoom: false });
+                }
+
+                async function switchChartMode(mode) {
+                    chartMode.value = mode;
+                    await safeLoadHistory({ preserveZoom: false });
+                }
+
+                async function toggleCompare(code) {
+                    const idx = compareCodes.value.indexOf(code);
+                    if (idx >= 0) {
+                        if (compareCodes.value.length > 1) compareCodes.value.splice(idx, 1);
+                    } else if (compareCodes.value.length < 4) {
+                        compareCodes.value.push(code);
+                    }
+                    await safeLoadHistory({ preserveZoom: false });
+                }
+
+                async function querySnapshot() {
+                    if (!snapDate.value || !snapTime.value || !selectedCode.value) return;
+                    if (snapController) snapController.abort();
+                    snapController = new AbortController();
+                    const seq = ++snapSeq;
+                    const d = HW.toYYYYMMDD(snapDate.value);
+                    const t = HW.toHHMM(snapTime.value);
+                    try {
+                        const data = await HW.fetchJSON(
+                            `/fx?date=${d}&time=${t}&code=${encodeURIComponent(selectedCode.value)}`,
+                            snapController.signal
+                        );
+                        if (seq !== snapSeq) return;
+                        error.value = "";
+                        snapshot.value = { target: `${snapDate.value} ${snapTime.value}`, data };
+                    } catch (e) {
+                        if (!HW.isAbortError(e)) error.value = `时刻快照查询失败：${e.message}`;
+                    }
+                }
+
+                watch(selectedCode, () => {
+                    snapshot.value = null;
+                    if (chartMode.value === "single") safeLoadHistory({ preserveZoom: false });
+                });
+
+                const handleResize = () => chart && chart.resize();
+
+                onMounted(async () => {
+                    window.addEventListener("resize", handleResize);
+                    await Promise.all([refreshAll({ isInitial: true }), loadMeta()]);
+                    timer = setInterval(() => refreshAll({ isAuto: true }), 60000);
+                });
+
+                onBeforeUnmount(() => {
+                    clearInterval(timer);
+                    if (overviewController) overviewController.abort();
+                    if (historyController) historyController.abort();
+                    if (snapController) snapController.abort();
+                    window.removeEventListener("resize", handleResize);
+                    chart && chart.dispose();
+                });
+
+                return {
+                    overviewRows, historyRows, summary, selectedCode, selected, error, notice, loading, rangeInfo,
+                    presets, activePreset, showAdvanced, customStart, customEnd, snapDate, snapTime, snapshot,
+                    chartMode, compareCodes, showTable, searchQuery, sortBy, reversedHistory, filteredRows,
+                    convAmount, convDir, convRateType, convertedText, bucketLabel, kurumi,
+                    rowSpread, refreshAll, selectPreset, applyCustomRange, switchChartMode, toggleCompare, querySnapshot,
+                    fmtNum: HW.fmtNum, fmtDelta: HW.fmtDelta, fmtPct: HW.fmtPct,
+                    deltaClass: HW.deltaClass, deltaTextClass: HW.deltaTextClass,
+                    tableCountLabel: HW.tableCountLabel,
+                };
+            },
+        }).mount("#app");
     </script>
 </body>
+
 </html>
