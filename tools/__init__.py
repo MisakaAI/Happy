@@ -1,6 +1,7 @@
 __all__ = [
     "message",
     "send_mail",
+    "send_failure_mail",
     "chat",
     "fetch_air_quality",
     "fetch_weather_alert",
@@ -14,7 +15,7 @@ __all__ = [
 ]
 
 from .astrbot import message
-from .exmail import send_mail
+from .exmail import send_failure_mail, send_mail
 from .llm import chat
 from .qweather import (
     fetch_air_quality,

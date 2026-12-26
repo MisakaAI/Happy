@@ -18,10 +18,13 @@ import psycopg
 import requests
 from dotenv import load_dotenv
 
+from tools.exmail import send_failure_mail
+
 load_dotenv()
 
 DSN = os.getenv("DATABASE_URL", "").replace("+psycopg", "")
 API_URL = "https://fx.cmbchina.com/api/v1/fx/rate"
+FAILURE_MAIL_COOLDOWN_SECONDS = 6 * 3600
 
 # 表结构定义
 SCHEMA = """
@@ -164,4 +167,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        send_failure_mail(
+            "cron.fx", exc, cooldown_seconds=FAILURE_MAIL_COOLDOWN_SECONDS
+        )
+        raise

@@ -26,6 +26,7 @@ from datetime import datetime
 import psycopg
 from dotenv import load_dotenv
 
+from tools.exmail import send_failure_mail
 from tools.qweather import (
     fetch_air_quality,
     fetch_weather_now,
@@ -36,6 +37,7 @@ from tools.qweather import (
 load_dotenv()
 
 DSN = os.getenv("DATABASE_URL", "").replace("+psycopg", "")
+FAILURE_MAIL_COOLDOWN_SECONDS = 6 * 3600
 
 
 # 安全转换为整数，空值返回 None。
@@ -259,7 +261,10 @@ def main():
         return
 
     if task not in TASKS:
-        print(f"Usage: python -m cron.save_weather <init|{'|'.join(TASKS)}>")
+        print(
+            f"Usage: python -m cron.qweather <init|{'|'.join(TASKS)}>",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     # 生成和风天气 API 鉴权 Token
@@ -284,4 +289,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    task = sys.argv[1] if len(sys.argv) > 1 else None
+    task_name = f"cron.qweather:{task}" if task else "cron.qweather"
+    try:
+        main()
+    except Exception as exc:
+        send_failure_mail(
+            task_name, exc, cooldown_seconds=FAILURE_MAIL_COOLDOWN_SECONDS
+        )
+        raise

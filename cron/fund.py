@@ -19,10 +19,13 @@ import psycopg
 import requests
 from dotenv import load_dotenv
 
+from tools.exmail import send_failure_mail
+
 load_dotenv()
 
 DSN = os.getenv("DATABASE_URL", "").replace("+psycopg", "")
 API_URL = "https://www.cifm.com/images/net_value.xml"
+DEFAULT_FUND_CODE = "017641"
 
 # 基金及基金净值表结构定义
 SCHEMA = """
@@ -152,7 +155,7 @@ def main():
         raise RuntimeError("DATABASE_URL is not set in .env")
 
     # 从命令行读取基金代码，未指定时采集默认基金
-    code = sys.argv[1] if len(sys.argv) > 1 else "017641"
+    code = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_FUND_CODE
 
     body = fetch_fund_buy(code)
     fund_code = body["code"]
@@ -171,4 +174,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    code = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_FUND_CODE
+    try:
+        main()
+    except Exception as exc:
+        send_failure_mail(f"cron.fund:{code}", exc)
+        raise

@@ -21,11 +21,14 @@ import psycopg
 import requests
 from dotenv import load_dotenv
 
+from tools.exmail import send_failure_mail
+
 load_dotenv()
 
 DSN = os.getenv("DATABASE_URL", "").replace("+psycopg", "")
 API_URL = "https://m.cmbchina.com/api/rate/gold"
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+FAILURE_MAIL_COOLDOWN_SECONDS = 6 * 3600
 
 # 黄金价格表结构定义
 SCHEMA = """
@@ -167,4 +170,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        send_failure_mail(
+            "cron.gold", exc, cooldown_seconds=FAILURE_MAIL_COOLDOWN_SECONDS
+        )
+        raise

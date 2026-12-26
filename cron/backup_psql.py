@@ -7,6 +7,8 @@ from urllib.parse import parse_qs, urlparse
 import psycopg
 from dotenv import load_dotenv
 
+from tools.exmail import send_failure_mail
+
 load_dotenv()
 DSN = os.getenv("DATABASE_URL", "").replace("+psycopg", "")
 primary_dir = Path(os.getenv("BACKUP_DIR", "/backup"))
@@ -25,46 +27,46 @@ def ensure_writable_dir(path: Path) -> Path:
 
 
 # 尝试确保主目录可用，失败则回退到 ~/backup
-try:
-    BACKUP_DIR = ensure_writable_dir(primary_dir)
-except Exception as e:
-    # 使用 from e 保留原始异常链
-    print(f"警告: 无法使用主备份目录 {primary_dir}，原因: {e}")
-    fallback_dir = Path.home() / "backup"
+def resolve_backup_dir() -> Path:
     try:
-        BACKUP_DIR = ensure_writable_dir(fallback_dir)
-        print(f"已切换到备用备份目录: {BACKUP_DIR}")
-    except Exception as e2:
-        # 抛出最终错误，同时链接两个原始异常（通过 from e2 或使用自定义消息）
-        raise RuntimeError(
-            f"无法创建或使用任何备份目录: "
-            f"主目录 {primary_dir} 失败({e}), "
-            f"备用目录 {fallback_dir} 失败({e2})"
-        ) from e2  # 链接最后一个异常即可，完整的两个异常信息已包含在消息中
+        backup_dir = ensure_writable_dir(primary_dir)
+    except Exception as e:
+        # 使用 from e 保留原始异常链
+        print(f"警告: 无法使用主备份目录 {primary_dir}，原因: {e}")
+        fallback_dir = Path.home() / "backup"
+        try:
+            backup_dir = ensure_writable_dir(fallback_dir)
+            print(f"已切换到备用备份目录: {backup_dir}")
+        except Exception as e2:
+            # 抛出最终错误，同时链接两个原始异常（通过 from e2 或使用自定义消息）
+            raise RuntimeError(
+                f"无法创建或使用任何备份目录: "
+                f"主目录 {primary_dir} 失败({e}), "
+                f"备用目录 {fallback_dir} 失败({e2})"
+            ) from e2  # 链接最后一个异常即可，完整的两个异常信息已包含在消息中
 
-# 使用最终目录
-print(f"备份目录: {BACKUP_DIR}")
-
-# 基本信息
-result = urlparse(DSN)
-PG_USER = result.username
-query = parse_qs(result.query)
-PG_HOST = query.get("host", ["localhost"])[0]
-PG_PORT = query.get("port", ["5432"])[0]
+    # 使用最终目录
+    print(f"备份目录: {backup_dir}")
+    return backup_dir
 
 # 排除默认数据库
 EXCLUDE_DBS = {"postgres", "template0", "template1"}
 
 
-# 获取数据库列表
-def get_databases():
-    # 检查数据库连接字符串
-    if not DSN:
-        raise RuntimeError("DATABASE_URL is not set in .env")
+# 从 DSN 中解析 pg_dump 所需连接参数
+def parse_pg_config(dsn: str) -> tuple[str, str | None]:
+    result = urlparse(dsn)
+    query = parse_qs(result.query)
+    pg_host = query.get("host", ["localhost"])[0]
+    pg_user = result.username
+    return pg_host, pg_user
 
+
+# 获取数据库列表
+def get_databases(dsn: str):
     # 连接到 PostgreSQL 数据库
     with (
-        psycopg.connect(DSN) as conn,
+        psycopg.connect(dsn) as conn,
         conn.cursor() as cur,
     ):
         cur.execute("SELECT datname FROM pg_database;")
@@ -74,16 +76,16 @@ def get_databases():
 
 
 # 执行备份
-def backup_database(db_name):
+def backup_database(db_name, backup_dir: Path, pg_host: str, pg_user: str | None):
     today = datetime.now().strftime("%Y%m%d")
-    filename = f"{BACKUP_DIR}/{db_name}_{today}.sql.zst"
+    filename = backup_dir / f"{db_name}_{today}.sql.zst"
 
     cmd = [
         "pg_dump",
         "-h",
-        PG_HOST,
+        pg_host,
         "-U",
-        PG_USER,
+        pg_user,
         "-d",
         db_name,
         "--no-owner",
@@ -99,14 +101,23 @@ def backup_database(db_name):
 
 
 def main():
-    dbs = get_databases()
+    if not DSN:
+        raise RuntimeError("DATABASE_URL is not set in .env")
+
+    pg_host, pg_user = parse_pg_config(DSN)
+    backup_dir = resolve_backup_dir()
+    dbs = get_databases(DSN)
 
     for db in dbs:
         if db in EXCLUDE_DBS:
             continue
 
-        backup_database(db)
+        backup_database(db, backup_dir, pg_host, pg_user)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        send_failure_mail("cron.backup_psql", exc)
+        raise

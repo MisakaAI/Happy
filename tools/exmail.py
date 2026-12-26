@@ -2,13 +2,19 @@
 # 邮件推送（腾讯企业邮箱）
 
 import argparse
+import hashlib
 import html
 import logging
 import mimetypes
+import os
 import re
 import smtplib
+import sys
+import tempfile
 import time
+import traceback
 from dataclasses import dataclass
+from datetime import datetime
 from email.message import EmailMessage
 from email.utils import make_msgid
 from pathlib import Path
@@ -24,6 +30,9 @@ _SMTP_PORT = 465
 _SMTP_TIMEOUT = 10  # 连接/读写超时（秒）
 _MAX_RETRIES = 3  # 发送失败最大重试次数
 _RETRY_BACKOFF = 2  # 重试退避基数（秒），第 n 次等待 n * 该值
+_FAILURE_MAIL_COOLDOWN_DIR = (
+    Path(tempfile.gettempdir()) / f"happy-failure-mail-{os.getuid()}"
+)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 
@@ -197,6 +206,81 @@ def send_mail(
 
     # 5. 发送（含重试与友好提示）
     _send_with_retry(msg, user, password)
+
+
+def _failure_cooldown_file(task: str) -> Path:
+    safe = re.sub(r"[^a-zA-Z0-9._-]", "_", task)
+    digest = hashlib.sha256(task.encode("utf-8")).hexdigest()[:8]
+    return _FAILURE_MAIL_COOLDOWN_DIR / f"{safe}_{digest}.ts"
+
+
+def _is_in_cooldown(task: str, cooldown_seconds: int, now: float) -> bool:
+    if cooldown_seconds <= 0:
+        return False
+    state_file = _failure_cooldown_file(task)
+    try:
+        last_sent = float(state_file.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    return (now - last_sent) < cooldown_seconds
+
+
+def _record_failure_mail_sent(task: str, now: float) -> None:
+    state_file = _failure_cooldown_file(task)
+    try:
+        state_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp_file = state_file.with_suffix(".tmp")
+        tmp_file.write_text(f"{now}\n", encoding="utf-8")
+        tmp_file.replace(state_file)
+    except OSError as err:
+        logger.warning("写入失败告警冷却状态失败：%s", err)
+
+
+def _log_mail_error(sent_at: str, message: str, *args: object) -> None:
+    if logging.getLogger().hasHandlers() or logger.hasHandlers():
+        logger.error(message, *args)
+    else:
+        formatted = message % args if args else message
+        print(f"{sent_at} ERROR {formatted}", file=sys.stderr)
+
+
+# 发送定时任务失败通知；邮件发送失败只记录日志，不覆盖原异常
+def send_failure_mail(
+    task: str,
+    error: BaseException | str,
+    *,
+    cooldown_seconds: int = 0,
+) -> bool:
+    now = time.time()
+    if _is_in_cooldown(task, cooldown_seconds, now):
+        logger.info("任务 %s 处于失败告警冷却期内，跳过发送邮件", task)
+        return False
+
+    if isinstance(error, BaseException):
+        summary = f"{type(error).__name__}: {error}"
+        details = "".join(
+            traceback.format_exception(type(error), error, error.__traceback__)
+        ).rstrip()
+    else:
+        summary = error
+        details = error
+
+    sent_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    content = (
+        f"<p>任务：{html.escape(task)}</p>\n"
+        f"<p>时间：{html.escape(sent_at)}</p>\n"
+        f"<p>错误：{html.escape(summary)}</p>\n"
+        f"<pre>{html.escape(details)}</pre>"
+    )
+    try:
+        send_mail(f"【定时任务失败】{task}", content)
+    except Exception as mail_error:
+        _log_mail_error(sent_at, "发送失败通知邮件失败：%s", mail_error)
+        return False
+
+    if cooldown_seconds > 0:
+        _record_failure_mail_sent(task, now)
+    return True
 
 
 if __name__ == "__main__":

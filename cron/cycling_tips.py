@@ -16,6 +16,7 @@ import psycopg
 from dotenv import load_dotenv
 
 from tools.astrbot import message
+from tools.exmail import send_failure_mail
 from tools.llm import DEFAULT_MODEL, chat
 from tools.qweather import fetch_weather_forecast, qweather_jwt
 
@@ -85,4 +86,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:
+        send_failure_mail("cron.cycling_tips", exc)
+        raise
