@@ -16,14 +16,12 @@ import psycopg
 from dotenv import load_dotenv
 
 from tools.astrbot import message
-from tools.llm import DEEPSEEK, chat
+from tools.llm import DEFAULT_MODEL, chat
 from tools.qweather import fetch_weather_forecast, qweather_jwt
 
 load_dotenv()
 
 DSN = os.getenv("DATABASE_URL", "").replace("+psycopg", "")
-
-model = DEEPSEEK
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompt.json"
 
@@ -77,12 +75,12 @@ def main():
     text += f"Weather forecast for the next 24 hours: {hourly.get('hours', [])}\n"
 
     start = time.time()
-    content = chat(text, api=model)
+    content = chat(text, model=DEFAULT_MODEL)
     end = time.time()
     elapsed = end - start
 
     message(
-        f"【{datetime.now().strftime('%Y年%m月%d日')}】\n\n{content}\n\n本次思考用时: {elapsed:.3f}秒（{model.model}）"
+        f"【{datetime.now().strftime('%Y年%m月%d日')}】\n\n{content}\n\n本次思考用时: {elapsed:.3f}秒（{DEFAULT_MODEL}）"
     )
 
 
