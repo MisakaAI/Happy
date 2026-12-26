@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 # https://fund.cmbchina.com/OpenFundDetail?Channel=Summary&FundID=017641
+# https://www.cifm.com/fund/
 
 # 采集基金净值
 # python -m cron.fund 017641
@@ -12,6 +13,7 @@ import datetime as dt
 import json
 import os
 import sys
+import xml.etree.ElementTree as ET
 
 import psycopg
 import requests
@@ -20,7 +22,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DSN = os.getenv("DATABASE_URL", "").replace("+psycopg", "")
-API_URL = "https://fund.cmbchina.com/api/v1/fund/buy?code={code}"
+API_URL = "https://www.cifm.com/images/net_value.xml"
 
 # 基金及基金净值表结构定义
 SCHEMA = """
@@ -54,42 +56,54 @@ def init_schema(conn) -> None:
 
 
 def fetch_fund_buy(code: str) -> dict:
-    url = API_URL.format(code=code)
     headers = {
         "User-Agent": os.getenv("USER_AGENT", ""),
         "Accept": "*/*",
     }
-    r = requests.get(url, headers=headers, timeout=15)
+    r = requests.get(API_URL, headers=headers, timeout=15)
     r.raise_for_status()
-    data = r.json()
+    root = ET.fromstring(r.content)
 
-    if data.get("returnCode") != "SUC0000":
-        raise RuntimeError(
-            f"API error: returnCode={data.get('returnCode')}, msg={data.get('errorMsg')}"
-        )
+    target = code.strip()
+    for fund in root.iter("Fund"):
+        fund_code = (fund.findtext("Fund-Code") or "").strip()
+        if fund_code != target:
+            continue
 
-    body = data.get("body") or {}
-    # 必要字段校验
-    for k in ("code", "name", "latestNetValue", "updateTime"):
-        if body.get(k) in (None, ""):
-            raise ValueError(
-                f"Missing field '{k}' in body: {json.dumps(body, ensure_ascii=False)}"
-            )
+        fields = {
+            "Fund-Code": fund_code,
+            "Fund-Date": (fund.findtext("Fund-Date") or "").strip(),
+            "Net-Value": (fund.findtext("Net-Value") or "").strip(),
+            "Fund-Name": (fund.findtext("Fund-Name") or "").strip(),
+        }
+        for k, v in fields.items():
+            if v == "":
+                raise ValueError(
+                    f"Missing field '{k}' for fund {target}: "
+                    f"{json.dumps(fields, ensure_ascii=False)}"
+                )
 
-    return body
+        return {
+            "code": fields["Fund-Code"],
+            "name": fields["Fund-Name"],
+            "nav_date": fields["Fund-Date"],
+            "net_value": fields["Net-Value"],
+        }
+
+    raise ValueError(f"Fund code {target} not found in {API_URL}")
 
 
-def parse_nav_date(update_time_str: str) -> dt.date:
+def parse_nav_date(date_str: str) -> dt.date:
     """
-    API: "2026-02-26 00:00:00" -> date(2026,2,26)
+    XML: "2026-12-24" -> date(2026,12,24)
     """
     # 兼容可能出现的格式变化
-    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+    for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S"):
         try:
-            return dt.datetime.strptime(update_time_str, fmt).date()
+            return dt.datetime.strptime(date_str, fmt).date()
         except ValueError:
             pass
-    raise ValueError(f"Unrecognized updateTime format: {update_time_str}")
+    raise ValueError(f"Unrecognized Fund-Date format: {date_str}")
 
 
 def upsert_fund_and_nav(
@@ -113,7 +127,7 @@ def upsert_fund_and_nav(
             VALUES (%s, %s, %s)
             ON CONFLICT (code) DO UPDATE
               SET name = EXCLUDED.name,
-                  manager = EXCLUDED.manager
+                  manager = COALESCE(EXCLUDED.manager, fund.manager)
             RETURNING id;
             """,
             (code, name, manager),
@@ -143,9 +157,9 @@ def main():
     body = fetch_fund_buy(code)
     fund_code = body["code"]
     fund_name = body["name"]
-    fund_manager = body.get("manager")
-    nav_date = parse_nav_date(body["updateTime"])
-    net_value = float(body["latestNetValue"])
+    fund_manager = None
+    nav_date = parse_nav_date(body["nav_date"])
+    net_value = float(body["net_value"])
 
     with psycopg.connect(DSN) as conn:
         init_schema(conn)
