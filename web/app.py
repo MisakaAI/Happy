@@ -500,9 +500,17 @@ def _market_latest(kind: str, code: str | None = None) -> dict | list[dict] | No
         )
 
     return _fetch_all(
-        f"SELECT * FROM ("
-        f"SELECT DISTINCT ON (code) * FROM {table} ORDER BY code, {ts_col} DESC"
-        f") AS latest ORDER BY code"
+        "WITH RECURSIVE codes AS ("
+        f"(SELECT code FROM {table} ORDER BY code LIMIT 1) "
+        "UNION ALL "
+        f"SELECT (SELECT code FROM {table} WHERE code > c.code ORDER BY code LIMIT 1) "
+        "FROM codes c WHERE c.code IS NOT NULL"
+        "), latest AS ("
+        "SELECT l.* FROM codes c "
+        "CROSS JOIN LATERAL ("
+        f"SELECT * FROM {table} WHERE code = c.code ORDER BY {ts_col} DESC LIMIT 1"
+        ") l WHERE c.code IS NOT NULL"
+        ") SELECT * FROM latest ORDER BY code"
     )
 
 
@@ -893,12 +901,24 @@ def fx_overview():
     """全部币种最新牌价，附带上一交易日收盘价、涨跌幅与点差。"""
     rows = _fetch_all(
         """
-        WITH latest AS (
-            SELECT DISTINCT ON (code)
-                code, name, spot_bid, spot_ask, cash_bid, cash_ask, ts,
-                date_trunc('day', ts AT TIME ZONE %s) AT TIME ZONE %s AS day_start
-            FROM fx_rate
-            ORDER BY code, ts DESC
+        WITH RECURSIVE codes AS (
+            (SELECT code FROM fx_rate ORDER BY code LIMIT 1)
+            UNION ALL
+            SELECT (SELECT code FROM fx_rate WHERE code > c.code ORDER BY code LIMIT 1)
+            FROM codes c WHERE c.code IS NOT NULL
+        ),
+        latest AS (
+            SELECT l.code, l.name, l.spot_bid, l.spot_ask, l.cash_bid, l.cash_ask, l.ts,
+                date_trunc('day', l.ts AT TIME ZONE %s) AT TIME ZONE %s AS day_start
+            FROM codes c
+            CROSS JOIN LATERAL (
+                SELECT code, name, spot_bid, spot_ask, cash_bid, cash_ask, ts
+                FROM fx_rate
+                WHERE code = c.code
+                ORDER BY ts DESC
+                LIMIT 1
+            ) l
+            WHERE c.code IS NOT NULL
         )
         SELECT
             l.code, l.name, l.spot_bid, l.spot_ask, l.cash_bid, l.cash_ask, l.ts,
@@ -1092,13 +1112,25 @@ def gold_overview():
     """全部贵金属最新价，附带上一交易日收盘价、当日高低价与基准价对比。"""
     rows = _fetch_all(
         """
-        WITH latest AS (
-            SELECT DISTINCT ON (code)
-                code, price, ts,
-                date_trunc('day', ts AT TIME ZONE %s) AT TIME ZONE %s AS day_start,
-                (date_trunc('day', ts AT TIME ZONE %s) + INTERVAL '1 day') AT TIME ZONE %s AS day_end
-            FROM gold
-            ORDER BY code, ts DESC
+        WITH RECURSIVE codes AS (
+            (SELECT code FROM gold ORDER BY code LIMIT 1)
+            UNION ALL
+            SELECT (SELECT code FROM gold WHERE code > c.code ORDER BY code LIMIT 1)
+            FROM codes c WHERE c.code IS NOT NULL
+        ),
+        latest AS (
+            SELECT l.code, l.price, l.ts,
+                date_trunc('day', l.ts AT TIME ZONE %s) AT TIME ZONE %s AS day_start,
+                (date_trunc('day', l.ts AT TIME ZONE %s) + INTERVAL '1 day') AT TIME ZONE %s AS day_end
+            FROM codes c
+            CROSS JOIN LATERAL (
+                SELECT code, price, ts
+                FROM gold
+                WHERE code = c.code
+                ORDER BY ts DESC
+                LIMIT 1
+            ) l
+            WHERE c.code IS NOT NULL
         )
         SELECT
             l.code, l.price, l.ts,
