@@ -265,15 +265,19 @@ def main():
     # 生成和风天气 API 鉴权 Token
     token = qweather_jwt()
 
-    # 连接数据库并根据任务类型执行对应的采集与入库
+    # 先拉取接口数据，避免 HTTP 重试期间占用数据库连接
+    if task == "weather":
+        data = fetch_weather_now(token)  # 拉取实时天气数据
+    else:
+        data = fetch_air_quality(token)  # 拉取空气质量数据
+
+    # 连接数据库并根据任务类型入库
     with psycopg.connect(DSN) as conn:
         if task == "weather":
-            data = fetch_weather_now(token)  # 拉取实时天气数据
             count = insert_weather(conn, data)  # 写入 weather 表
             conn.commit()  # 提交事务
             print(f"Inserted: weather={count} row(s)")
         elif task == "air":
-            data = fetch_air_quality(token)  # 拉取空气质量数据
             count = insert_air_quality(conn, data)  # 写入 air_quality 表
             conn.commit()  # 提交事务
             print(f"Inserted: air_quality={count} row(s)")

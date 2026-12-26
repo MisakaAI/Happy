@@ -89,20 +89,44 @@ def qweather_jwt(private_key: str = private_key, kid: str = kid, sub: str = sub)
     return encoded_jwt
 
 
-# 通用 GET 请求
-def _get(path: str, token: str, url: str = url, params: dict | None = None) -> dict:
+# 通用 GET 请求（超时/连接错误及 429/5xx 自动重试）
+def _get(
+    path: str,
+    token: str,
+    url: str = url,
+    params: dict | None = None,
+    retries: int = 3,
+    backoff: int = 2,
+) -> dict:
+    if retries < 1:
+        raise ValueError("retries must be >= 1")
+    last_err: Exception | None = None
     with requests.Session() as session:
         session.trust_env = False
-        r = session.get(
-            url + path,
-            headers={"Authorization": f"Bearer {token}"},
-            params=params,
-            timeout=15,
-        )
-        r.raise_for_status()
-        data = r.json()
-
-    return data
+        for attempt in range(1, retries + 1):
+            try:
+                r = session.get(
+                    url + path,
+                    headers={"Authorization": f"Bearer {token}"},
+                    params=params,
+                    timeout=(10, 20),
+                )
+                r.raise_for_status()
+                return r.json()
+            except requests.RequestException as e:
+                # 仅在网络异常、429 或 5xx 时重试，其他 4xx 直接抛出
+                if (
+                    isinstance(e, requests.HTTPError)
+                    and e.response is not None
+                    and e.response.status_code != 429
+                    and e.response.status_code < 500
+                ):
+                    raise
+                last_err = e
+                if attempt < retries:
+                    time.sleep(backoff * attempt)
+    assert last_err is not None
+    raise last_err
 
 
 # 构造 localTime 查询参数
